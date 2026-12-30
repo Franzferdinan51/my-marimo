@@ -104,12 +104,14 @@ async function mouseAction(action: 'click' | 'move' | 'scroll', x: number, y: nu
   if (process.platform === 'win32') {
     const flags = action === 'scroll' ? '0x0800' : '0';
     // Negative values are valid for scroll wheel clicks; use signed int dwData.
-    const payload = action === 'scroll' ? String(Math.max(-50, Math.min(50, Math.round(amount * 120)))) : '0';
+    const ticks = Math.max(-50, Math.min(50, Math.round(amount)));
+    const stepDelta = ticks < 0 ? -120 : 120;
+    const stepCount = Math.abs(ticks);
     const clickEvents =
       action === 'click'
         ? 'Start-Sleep -Milliseconds 80; [C]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 50; [C]::mouse_event(4,0,0,0,[UIntPtr]::Zero);'
         : action === 'scroll'
-          ? `Start-Sleep -Milliseconds 60; [C]::mouse_event(${flags},0,0,${payload},[UIntPtr]::Zero);`
+          ? `Start-Sleep -Milliseconds 60; for($i = 0; $i -lt ${stepCount}; $i++) { [C]::mouse_event(${flags},0,0,${stepDelta},[UIntPtr]::Zero); Start-Sleep -Milliseconds 25 };`
           : '';
     const script = `Add-Type @"
 using System;
