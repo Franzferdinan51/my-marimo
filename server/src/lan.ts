@@ -13,7 +13,27 @@ export const LAN_CERT_PATH = path.join(CERTS_DIR, 'lan-cert.pem');
 export const LAN_KEY_PATH = path.join(CERTS_DIR, 'lan-key.pem');
 export const LAN_CA_CERT_PATH = path.join(CERTS_DIR, 'lan-ca.pem');
 export const LAN_CA_KEY_PATH = path.join(CERTS_DIR, 'lan-ca-key.pem');
+const LAN_SAN_MARKER_PATH = path.join(CERTS_DIR, 'lan-cert-san.json');
 export const LAN_COOKIE_NAME = 'marimo_lan_token';
+
+let tailscaleDnsName: string | null = null;
+
+export function getTailscaleDnsName(): string | null {
+  return tailscaleDnsName;
+}
+
+/** Detect this machine's Tailscale MagicDNS hostname for LAN HTTPS URLs/SANs/origins. */
+export async function refreshTailscaleInfo(): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync('tailscale', ['status', '--json'], { timeout: 2500 });
+    const parsed = JSON.parse(stdout) as { Self?: { DNSName?: string } };
+    const raw = parsed.Self?.DNSName?.trim().replace(/\.$/, '').toLowerCase() ?? '';
+    tailscaleDnsName = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(raw) && raw.includes('.') ? raw : null;
+  } catch {
+    tailscaleDnsName = null;
+  }
+  return tailscaleDnsName;
+}
 
 export const LAN_ADMIN_PREFIXES = [
   '/api/runtime/',
@@ -105,6 +125,12 @@ export function getAllowedLanOrigins(port: number): Set<string> {
   for (const ip of getLanIps()) {
     set.add(`https://${ip}:${port}`);
   }
+  const dnsName = getTailscaleDnsName();
+  if (dnsName) {
+    // Allow Tailscale MagicDNS over the LAN port and over Tailscale Serve (443).
+    set.add(`https://${dnsName}:${port}`);
+    set.add(`https://${dnsName}`);
+  }
   return set;
 }
 
@@ -142,22 +168,48 @@ export function extractTokenFromRequest(req: IncomingMessage): string | null {
 }
 
 export async function ensureLanCertificate(): Promise<{ cert: Buffer; key: Buffer; certPath: string }> {
+  await fs.mkdir(CERTS_DIR, { recursive: true });
+  await refreshTailscaleInfo();
+
+  const ips = getLanIps();
+  const tailscaleDns = getTailscaleDnsName();
+  const sanParts = ['DNS:localhost', 'IP:127.0.0.1'];
+  if (tailscaleDns) sanParts.push(`DNS:${tailscaleDns}`);
+  sanParts.push(...ips.map((ip) => `IP:${ip}`));
+  const sanEntries = sanParts.join(',');
+
+  let markerMatches = false;
   try {
-    const [cert, key, caCert] = await Promise.all([
-      fs.readFile(LAN_CERT_PATH),
-      fs.readFile(LAN_KEY_PATH),
-      fs.readFile(LAN_CA_CERT_PATH)
-    ]);
-    if (cert.length > 0 && key.length > 0 && caCert.length > 0) {
-      return { cert, key, certPath: LAN_CERT_PATH };
-    }
+    markerMatches = (await fs.readFile(LAN_SAN_MARKER_PATH, 'utf8')).trim() === sanEntries;
   } catch {
-    // Generate a local CA and server certificate below
+    markerMatches = false;
   }
 
-  await fs.mkdir(CERTS_DIR, { recursive: true });
-  const ips = getLanIps();
-  const sanEntries = ['DNS:localhost', 'IP:127.0.0.1', ...ips.map((ip) => `IP:${ip}`)].join(',');
+  let haveCa = false;
+  try {
+    const [caCert, caKey] = await Promise.all([
+      fs.readFile(LAN_CA_CERT_PATH),
+      fs.readFile(LAN_CA_KEY_PATH)
+    ]);
+    haveCa = caCert.length > 0 && caKey.length > 0;
+  } catch {
+    haveCa = false;
+  }
+
+  if (haveCa && markerMatches) {
+    try {
+      const [cert, key] = await Promise.all([
+        fs.readFile(LAN_CERT_PATH),
+        fs.readFile(LAN_KEY_PATH)
+      ]);
+      if (cert.length > 0 && key.length > 0) {
+        return { cert, key, certPath: LAN_CERT_PATH };
+      }
+    } catch {
+      // Fall through and regenerate the leaf certificate.
+    }
+  }
+
   const tmpDir = await fs.mkdtemp(path.join(CERTS_DIR, '.certgen-'));
   const caKeyTmp = path.join(tmpDir, 'ca-key.pem');
   const caCertTmp = path.join(tmpDir, 'ca-cert.pem');
@@ -165,6 +217,8 @@ export async function ensureLanCertificate(): Promise<{ cert: Buffer; key: Buffe
   const leafCsrTmp = path.join(tmpDir, 'leaf.csr');
   const leafCertTmp = path.join(tmpDir, 'leaf-cert.pem');
   const extFile = path.join(tmpDir, 'leaf-ext.cnf');
+  const caKeyPath = haveCa ? LAN_CA_KEY_PATH : caKeyTmp;
+  const caCertPath = haveCa ? LAN_CA_CERT_PATH : caCertTmp;
 
   try {
     await fs.writeFile(
@@ -180,34 +234,41 @@ export async function ensureLanCertificate(): Promise<{ cert: Buffer; key: Buffe
       ].join('\n')
     );
     // Long-lived local root CA. The user installs/trusts this on phones once.
-    await execFileAsync(
-      'openssl',
-      [
-        'req',
-        '-x509',
-        '-newkey',
-        'ec',
-        '-pkeyopt',
-        'ec_paramgen_curve:prime256v1',
-        '-nodes',
-        '-keyout',
-        caKeyTmp,
-        '-out',
-        caCertTmp,
-        '-days',
-        '3650',
-        '-sha256',
-        '-subj',
-        '/CN=My Marimo Local CA',
-        '-addext',
-        'basicConstraints=critical,CA:TRUE',
-        '-addext',
-        'keyUsage=critical,keyCertSign,cRLSign',
-        '-addext',
-        'subjectKeyIdentifier=hash'
-      ],
-      { timeout: 10_000 }
-    );
+    if (!haveCa) {
+      await execFileAsync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'ec',
+          '-pkeyopt',
+          'ec_paramgen_curve:prime256v1',
+          '-nodes',
+          '-keyout',
+          caKeyTmp,
+          '-out',
+          caCertTmp,
+          '-days',
+          '3650',
+          '-sha256',
+          '-subj',
+          '/CN=My Marimo Local CA',
+          '-addext',
+          'basicConstraints=critical,CA:TRUE',
+          '-addext',
+          'keyUsage=critical,keyCertSign,cRLSign',
+          '-addext',
+          'subjectKeyIdentifier=hash'
+        ],
+        { timeout: 10_000 }
+      );
+      await Promise.all([
+        fs.copyFile(caCertTmp, LAN_CA_CERT_PATH),
+        fs.copyFile(caKeyTmp, LAN_CA_KEY_PATH)
+      ]);
+      await fs.chmod(LAN_CA_KEY_PATH, 0o600).catch(() => {});
+    }
     // Server leaf certificate: <=398 days, serverAuth EKU, SAN with LAN IPs.
     await execFileAsync(
       'openssl',
@@ -236,9 +297,9 @@ export async function ensureLanCertificate(): Promise<{ cert: Buffer; key: Buffe
         '-in',
         leafCsrTmp,
         '-CA',
-        caCertTmp,
+        caCertPath,
         '-CAkey',
-        caKeyTmp,
+        caKeyPath,
         '-CAcreateserial',
         '-out',
         leafCertTmp,
@@ -251,11 +312,10 @@ export async function ensureLanCertificate(): Promise<{ cert: Buffer; key: Buffe
       { timeout: 10_000 }
     );
     await Promise.all([
-      fs.copyFile(caCertTmp, LAN_CA_CERT_PATH),
-      fs.copyFile(caKeyTmp, LAN_CA_KEY_PATH),
       fs.copyFile(leafKeyTmp, LAN_KEY_PATH),
       fs.copyFile(leafCertTmp, LAN_CERT_PATH)
     ]);
+    await fs.writeFile(LAN_SAN_MARKER_PATH, sanEntries);
     await Promise.all([
       fs.chmod(LAN_CA_KEY_PATH, 0o600).catch(() => {}),
       fs.chmod(LAN_KEY_PATH, 0o600).catch(() => {})

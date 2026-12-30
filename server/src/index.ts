@@ -32,8 +32,10 @@ import {
   ensureLanCertificate,
   getAllowedLanOrigins,
   getLanIps,
+  getTailscaleDnsName,
   isLanAdminRoute,
-  readLanCaCertificate
+  readLanCaCertificate,
+  refreshTailscaleInfo
 } from './lan.js';
 import { cleanupStaleLlamaServer } from './lifecycle.js';
 import { McpManager } from './mcp.js';
@@ -551,8 +553,11 @@ app.get('/api/lan/session', async (req, res) => {
 
 app.get('/api/lan/status', async (_req, res) => {
   const settings = await loadSettings();
+  await refreshTailscaleInfo();
   const ips = getLanIps();
   const urls = activeLanPort ? ips.map((ip) => `https://${ip}:${activeLanPort}/`) : [];
+  const tailscaleDns = getTailscaleDnsName();
+  if (activeLanPort && tailscaleDns) urls.push(`https://${tailscaleDns}:${activeLanPort}/`);
   res.json({
     enabled: activeLanPort !== null,
     configuredEnabled: settings.lanModeEnabled,

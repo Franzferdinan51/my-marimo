@@ -15,6 +15,7 @@ export class OmniVideoCapture {
   private lastFrameB64: string | null = null;
   private source: VisionSource = 'off';
   private facing: CameraFacing = 'user';
+  private stopped = false;
 
   getMediaStream(): MediaStream | null {
     return this.stream;
@@ -37,6 +38,7 @@ export class OmniVideoCapture {
     options: { facing?: CameraFacing; onEnded?: () => void } = {}
   ): Promise<MediaStream | null> {
     this.stop();
+    this.stopped = false;
     if (source === 'off') return null;
 
     if (!navigator.mediaDevices) {
@@ -61,30 +63,41 @@ export class OmniVideoCapture {
         if (!navigator.mediaDevices.getUserMedia) {
           throw new Error('Camera access is not supported in this browser.');
         }
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: facing },
-            width: { ideal: 640 },
-            height: { ideal: 480 }
-          },
-          audio: false
-        });
+        stream = await this.openCamera(facing);
       }
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError' || name === 'SecurityError') {
         throw new Error('Camera permission denied. Allow camera access in your browser site settings.');
       }
+      if (name === 'OverconstrainedError' || name === 'NotFoundError') {
+        throw new Error('This camera is not available on this device.');
+      }
       throw new Error(err instanceof Error ? err.message : 'Could not open camera.');
     }
 
+    this.stream = stream;
+    if (source === 'camera') {
+      const settings = stream.getVideoTracks()[0]?.getSettings?.() as MediaTrackSettings & {
+        facingMode?: string;
+      };
+      const label = stream.getVideoTracks()[0]?.label ?? '';
+      const detected = settings?.facingMode;
+      if (detected === 'user' || detected === 'environment') {
+        this.facing = detected;
+      } else if (/back|rear|environment/i.test(label)) {
+        this.facing = 'environment';
+      } else if (/front|user|facetime/i.test(label)) {
+        this.facing = 'user';
+      }
+    }
     this.stream = stream;
     if (options.onEnded) {
       for (const track of stream.getVideoTracks()) {
         track.addEventListener(
           'ended',
           () => {
-            if (this.stream === stream) {
+            if (!this.stopped && this.stream === stream) {
               options.onEnded?.();
             }
           },
@@ -106,6 +119,72 @@ export class OmniVideoCapture {
     this.video = video;
     this.canvas = document.createElement('canvas');
     this.captureFrame();
+    return stream;
+  }
+
+  private async openCamera(facing: CameraFacing): Promise<MediaStream> {
+    const size = { width: { ideal: 640 }, height: { ideal: 480 } };
+    let stream: MediaStream;
+    try {
+      // Prefer the exact requested camera so front vs rear cannot silently stay on
+      // the previous lens; fall back to ideal when the device has only one camera.
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { exact: facing }, ...size },
+        audio: false
+      });
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name !== 'OverconstrainedError' && name !== 'NotFoundError') throw err;
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facing }, ...size },
+        audio: false
+      });
+    }
+
+    const initialTrack = stream.getVideoTracks()[0];
+    const initialSettings = initialTrack?.getSettings?.() as
+      | (MediaTrackSettings & { facingMode?: string; deviceId?: string })
+      | undefined;
+    const initialFacing = initialSettings?.facingMode;
+    if (initialFacing === facing) return stream;
+
+    // Some browsers ignore facingMode in installed PWAs. Enumerate cameras after
+    // permission is granted and pick the one whose capabilities match the request.
+    try {
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+        (device) => device.kind === 'videoinput' && device.deviceId
+      );
+      for (const device of devices) {
+        if (device.deviceId === initialSettings?.deviceId) continue;
+        let trial: MediaStream | null = null;
+        try {
+          trial = await navigator.mediaDevices.getUserMedia({
+            video: { deviceId: { exact: device.deviceId }, ...size },
+            audio: false
+          });
+          const track = trial.getVideoTracks()[0];
+          const caps = track?.getCapabilities?.() as
+            | (MediaTrackCapabilities & { facingMode?: string[] })
+            | undefined;
+          const settings = track?.getSettings?.() as
+            | (MediaTrackSettings & { facingMode?: string })
+            | undefined;
+          const matches =
+            settings?.facingMode === facing ||
+            (Array.isArray(caps?.facingMode) && caps.facingMode.includes(facing));
+          if (matches) {
+            for (const oldTrack of stream.getTracks()) oldTrack.stop();
+            return trial;
+          }
+          for (const trialTrack of trial.getTracks()) trialTrack.stop();
+          trial = null;
+        } catch {
+          if (trial) for (const trialTrack of trial.getTracks()) trialTrack.stop();
+        }
+      }
+    } catch {
+      // Keep the initial stream when enumeration is unavailable.
+    }
     return stream;
   }
 
@@ -166,6 +245,7 @@ export class OmniVideoCapture {
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.video) {
       this.video.srcObject = null;
       this.video = null;

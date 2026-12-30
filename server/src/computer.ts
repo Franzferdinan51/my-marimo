@@ -39,12 +39,13 @@ async function windowsScreenshot(): Promise<string> {
   await fs.mkdir(SCREENSHOT_DIR, { recursive: true });
   const filename = `screen-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
   const outPath = path.join(SCREENSHOT_DIR, filename);
-  const script = `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save($env:MARIMO_OUT,[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose(); Write-Output ($b.Width.ToString() + "x" + $b.Height.ToString())`;
+  // Capture the whole virtual desktop so secondary monitors are included.
+  const script = `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $v=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $v.Width,$v.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($v.Location,[System.Drawing.Point]::Empty,$v.Size); $bmp.Save($env:MARIMO_OUT,[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose(); Write-Output ((@($v.Left,$v.Top,$v.Width,$v.Height) -join ","))`;
   const result = await winPowerShell(script, { MARIMO_OUT: outPath });
   if (result.code !== 0) {
     return `Error: screenshot failed. ${result.stderr || result.stdout}`.trim();
   }
-  return `Screenshot saved to ${outPath} (${result.stdout.trim() || 'unknown size'}).`;
+  return `Screenshot saved to ${outPath} (virtual screen left,top,width,height: ${result.stdout.trim() || 'unknown'}).`;
 }
 
 async function macScreenshot(): Promise<string> {
@@ -60,7 +61,15 @@ async function macScreenshot(): Promise<string> {
 
 async function listWindows(): Promise<string> {
   if (process.platform === 'win32') {
-    const script = `Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Id,ProcessName,MainWindowTitle | ConvertTo-Json -Compress`;
+    const script = `Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class W {
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+}
+"@; $fg=[W]::GetForegroundWindow(); Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowHandle -ne 0 } | ForEach-Object { $r=New-Object W+RECT; $ok=[W]::GetWindowRect($_.MainWindowHandle,[ref]$r); [pscustomobject]@{ id=$_.Id; process=$_.ProcessName; title=$_.MainWindowTitle; x=$(if($ok){$r.Left}else{$null}); y=$(if($ok){$r.Top}else{$null}); width=$(if($ok){$r.Right-$r.Left}else{$null}); height=$(if($ok){$r.Bottom-$r.Top}else{$null}); focused=($_.MainWindowHandle -eq $fg) } } | ConvertTo-Json -Compress`;
     const result = await winPowerShell(script);
     if (result.code !== 0) return `Error: ${result.stderr || result.stdout}`.trim();
     return result.stdout.trim() || 'No visible windows.';
@@ -93,21 +102,22 @@ async function launchApp(app: string, args?: string): Promise<string> {
 async function mouseAction(action: 'click' | 'move' | 'scroll', x: number, y: number, amount: number): Promise<string> {
   if (process.platform === 'win32') {
     const flags = action === 'scroll' ? '0x0800' : '0';
-    const payload = action === 'scroll' ? String(Math.round(amount * 120)) : '0';
+    // Negative values are valid for scroll wheel clicks; use signed int dwData.
+    const payload = action === 'scroll' ? String(Math.max(-50, Math.min(50, Math.round(amount * 120)))) : '0';
     const clickEvents =
       action === 'click'
         ? 'Start-Sleep -Milliseconds 80; [C]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 50; [C]::mouse_event(4,0,0,0,[UIntPtr]::Zero);'
         : action === 'scroll'
-          ? `[C]::mouse_event(${flags},0,0,${payload},[UIntPtr]::Zero);`
+          ? `Start-Sleep -Milliseconds 60; [C]::mouse_event(${flags},0,0,${payload},[UIntPtr]::Zero);`
           : '';
     const script = `Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public class C {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, UIntPtr dwExtraInfo);
 }
-"@; [C]::SetCursorPos([int]$env:MARIMO_X,[int]$env:MARIMO_Y) | Out-Null; ${clickEvents} Write-Output "ok"`;
+"@; if(-not [C]::SetCursorPos([int]$env:MARIMO_X,[int]$env:MARIMO_Y)){ throw "SetCursorPos failed" }; ${clickEvents} Write-Output "ok"`;
     const result = await winPowerShell(script, { MARIMO_X: String(x), MARIMO_Y: String(y) });
     if (result.code !== 0) return `Error: ${result.stderr || result.stdout}`.trim();
     return `${action} at ${x},${y}${action === 'scroll' ? ` (${amount} ticks)` : ''}.`;
@@ -128,7 +138,8 @@ public class C {
 async function sendKeys(text: string, mode: 'type' | 'key'): Promise<string> {
   if (process.platform === 'win32') {
     if (mode === 'type') {
-      const script = `Add-Type -AssemblyName System.Windows.Forms; Set-Clipboard -Value $env:MARIMO_TEXT; [System.Windows.Forms.SendKeys]::SendWait("^v"); Write-Output "ok"`;
+      // Paste through the clipboard for Unicode reliability, then restore the user's text clipboard.
+      const script = `Add-Type -AssemblyName System.Windows.Forms; $old=Get-Clipboard -Raw -ErrorAction SilentlyContinue; try { Set-Clipboard -Value $env:MARIMO_TEXT; Start-Sleep -Milliseconds 80; [System.Windows.Forms.SendKeys]::SendWait("^v"); Start-Sleep -Milliseconds 180 } finally { if ($null -ne $old) { Set-Clipboard -Value $old } }; Write-Output "ok"`;
       const result = await winPowerShell(script, { MARIMO_TEXT: text });
       if (result.code !== 0) return `Error: ${result.stderr || result.stdout}`.trim();
       return `Typed ${text.length} characters.`;
@@ -181,12 +192,17 @@ export function getComputerTools(): UnifiedTool[] {
       needsApproval: async () => true,
       execute: async (args: Record<string, unknown>) => {
         const action = typeof args.action === 'string' ? args.action : '';
-        const x = typeof args.x === 'number' && Number.isFinite(args.x) ? Math.round(args.x) : 0;
-        const y = typeof args.y === 'number' && Number.isFinite(args.y) ? Math.round(args.y) : 0;
-        const amount =
+        const hasCoord = typeof args.x === 'number' && Number.isFinite(args.x) && typeof args.y === 'number' && Number.isFinite(args.y);
+        const x = hasCoord ? Math.round(args.x as number) : 0;
+        const y = hasCoord ? Math.round(args.y as number) : 0;
+        const rawAmount =
           typeof args.amount === 'number' && Number.isFinite(args.amount) ? Math.round(args.amount) : 1;
+        const amount = rawAmount === 0 ? 1 : rawAmount;
         const text = typeof args.text === 'string' ? args.text : '';
         try {
+          if ((action === 'move' || action === 'click' || action === 'scroll') && !hasCoord) {
+            return 'Error: "x" and "y" are required for move, click, and scroll. Use list_windows or screenshot first.';
+          }
           switch (action) {
             case 'screenshot':
               return process.platform === 'win32'

@@ -316,6 +316,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       }
     });
     videoRef.current = videoCap;
+    setFacing(videoCap.getFacing());
     setVisionSource(source);
     setVideoStream(stream);
     return stream;

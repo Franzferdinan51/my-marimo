@@ -11,4 +11,6 @@ test('computer_use exposes desktop actions and always asks for approval', async 
   const actions = (tool.inputSchema as { properties?: { action?: { enum?: string[] } } }).properties?.action?.enum;
   assert.deepEqual(actions, ['screenshot', 'list_windows', 'launch', 'move', 'click', 'scroll', 'type', 'key']);
   assert.match(await tool.execute({ action: 'bogus' }), /unknown action/i);
+  assert.match(await tool.execute({ action: 'click' }), /"x" and "y" are required/i);
+  assert.match(await tool.execute({ action: 'scroll', x: 10 }), /"x" and "y" are required/i);
 });
