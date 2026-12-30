@@ -198,6 +198,25 @@ describe('buildOmniSystemPrompt language directive', () => {
     assert.match(prompt, /You can also search the web and read pages/);
     assert.doesNotMatch(prompt, /gated-live/);
   });
+
+  it('injects workspace AGENTS.md instructions into text and live prompts', async () => {
+    const textPrompt = await memory.buildOmniSystemPrompt({
+      modality: 'text',
+      language: 'en',
+      workspaceInstructions: 'Always run tests before finishing.'
+    });
+    assert.match(textPrompt, /## Workspace Instructions \(AGENTS\.md\)/);
+    assert.match(textPrompt, /Always run tests before finishing/);
+
+    const livePrompt = await memory.buildOmniSystemPrompt({
+      modality: 'omni',
+      fcEnabled: true,
+      language: 'en',
+      workspaceInstructions: 'Always run tests before finishing.'
+    });
+    assert.match(livePrompt, /Workspace instructions \(AGENTS\.md\):/);
+    assert.match(livePrompt, /Always run tests before finishing/);
+  });
 });
 
 describe('list_notes, snooze_reminder, and take_photo tools', () => {

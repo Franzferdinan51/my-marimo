@@ -93,6 +93,32 @@ export async function prepareWorkspaceRoot(raw: string): Promise<string> {
   return real;
 }
 
+export const MAX_WORKSPACE_INSTRUCTIONS_CHARS = 8000;
+
+/**
+ * Read the workspace's AGENTS.md instructions (if present) through the same
+ * symlink-aware confinement as the file tools. Missing/unreadable/escaped files
+ * return an empty string so callers can simply omit the section.
+ */
+export async function readWorkspaceInstructions(
+  root: string,
+  maxChars = MAX_WORKSPACE_INSTRUCTIONS_CHARS
+): Promise<string> {
+  if (!root || maxChars <= 0) return '';
+  try {
+    const resolved = await resolveInsideWorkspace(root, 'AGENTS.md');
+    const stat = await fs.lstat(resolved.absPath);
+    if (!stat.isFile() || stat.size > 1024 * 1024) return '';
+    const raw = await fs.readFile(resolved.absPath, 'utf8');
+    const cleaned = raw.replace(/\0/g, '').trim();
+    if (!cleaned) return '';
+    if (cleaned.length <= maxChars) return cleaned;
+    return `${cleaned.slice(0, maxChars).trimEnd()}\n…[truncated]`;
+  } catch {
+    return '';
+  }
+}
+
 async function realpathOrNearestAncestor(target: string, depth = 0): Promise<string> {
   if (depth > 64) throw new Error('Too many levels of symbolic links.');
   try {

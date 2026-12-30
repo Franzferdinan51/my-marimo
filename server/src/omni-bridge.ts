@@ -19,7 +19,7 @@ import {
   type CapturedPhotoInfo,
   type UnifiedTool
 } from './tools.js';
-import { configuredWorkspaceRoot } from './workspace.js';
+import { configuredWorkspaceRoot, readWorkspaceInstructions } from './workspace.js';
 
 export const OMNI_WS_PATH = '/ws/omni';
 export const DEFAULT_OMNI_MODEL_ID = 'MiniCPM-o-5.5';
@@ -798,11 +798,17 @@ export class OmniBridgeManager {
     const mcpSection = handle.info.fcEnabled
       ? formatMcpRoutingSection(Array.from(handle.toolMap.values()), this.deps.mcpManager.getStatuses(mcpConfig))
       : undefined;
+    const workspaceRoot = configuredWorkspaceRoot(settings.workspaceRoot);
+    const workspaceInstructions =
+      handle.info.fcEnabled && workspaceRoot
+        ? await readWorkspaceInstructions(workspaceRoot, 1200)
+        : undefined;
     const systemPrompt = await buildOmniSystemPrompt({
       mcpSection,
       capabilities: handle.info.fcEnabled
         ? formatCapabilitySummary(Array.from(handle.toolMap.values()))
         : undefined,
+      workspaceInstructions,
       dueReminders: due.map((r) => `${r.task} (due ${r.dueLabel})`),
       modality: requestedModality,
       fcEnabled: handle.info.fcEnabled,

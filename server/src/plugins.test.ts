@@ -121,7 +121,10 @@ describe('plugin store', () => {
       );
       assert.equal(server.command, 'node');
       assert.equal(server.cwd, path.join(tmpDir, 'plugin-data', 'smoke-plugin'));
-      assert.equal(server.args?.[0], path.join(tmpDir, 'plugins', 'smoke-plugin', 'scripts', 'echo-server.mjs'));
+      assert.equal(
+        path.normalize(server.args?.[0] ?? ''),
+        path.join(tmpDir, 'plugins', 'smoke-plugin', 'scripts', 'echo-server.mjs')
+      );
 
       const disabled = await setPluginEnabled('smoke-plugin', false);
       assert.equal(disabled.enabled, false);

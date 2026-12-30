@@ -589,6 +589,7 @@ export async function estimateCorePromptTokens(): Promise<number> {
 export interface BuildOmniSystemPromptOptions {
   mcpSection?: string;
   capabilities?: string;
+  workspaceInstructions?: string;
   dueReminders?: string[];
   modality?: 'audio' | 'omni' | 'text';
   fcEnabled?: boolean;
@@ -639,6 +640,12 @@ export async function buildOmniSystemPrompt(
     const capabilities = options.fcEnabled ? options.capabilities?.trim() : '';
     if (capabilities) {
       sections.push('', capabilities);
+    }
+
+    const workspaceInstructions = options.workspaceInstructions?.trim();
+    if (workspaceInstructions) {
+      const compact = workspaceInstructions.slice(0, 1200);
+      sections.push('', 'Workspace instructions (AGENTS.md):', compact);
     }
 
     const memTrim = memory
@@ -710,6 +717,11 @@ export async function buildOmniSystemPrompt(
       '## Due Reminders',
       ...options.dueReminders.slice(0, 6).map((item) => `- ${item}`)
     );
+  }
+
+  const workspaceInstructions = options.workspaceInstructions?.trim();
+  if (workspaceInstructions) {
+    extras.push('## Workspace Instructions (AGENTS.md)', workspaceInstructions.slice(0, 8000));
   }
 
   const head = `${languageBlock}\n\n${base}`;

@@ -126,6 +126,7 @@ import {
   configuredWorkspaceRoot,
   listCheckpoints,
   prepareWorkspaceRoot,
+  readWorkspaceInstructions,
   undoCheckpoint
 } from './workspace.js';
 
@@ -186,8 +187,13 @@ async function buildAgentPromptForTools(tools: UnifiedTool[]): Promise<string> {
   ]);
   const dueLabels = due.due.map((r) => `${r.task} (due ${r.dueLabel})`);
   const routing = formatMcpRoutingSection(tools, mcpManager.getStatuses(mcpConfig));
+  const workspaceRoot = configuredWorkspaceRoot(settings.workspaceRoot);
+  const workspaceInstructions = workspaceRoot
+    ? await readWorkspaceInstructions(workspaceRoot)
+    : '';
   const base = await buildOmniSystemPrompt({
     mcpSection: routing || undefined,
+    workspaceInstructions: workspaceInstructions || undefined,
     dueReminders: dueLabels,
     modality: 'text',
     fcEnabled: false,
@@ -1263,6 +1269,10 @@ app.post('/api/chat/text', async (req, res) => {
       listDueReminders().catch(() => ({ due: [] }))
     ]);
     const workspaceRoot = configuredWorkspaceRoot(settings.workspaceRoot);
+    const workspaceInstructions =
+      settings.omniFcEnabled && workspaceRoot
+        ? await readWorkspaceInstructions(workspaceRoot)
+        : '';
     const activeTools = settings.omniFcEnabled
       ? getActiveTools(mcpManager, mcpConfig, workspaceRoot ? { workspaceRoot } : undefined)
       : [];
@@ -1278,6 +1288,7 @@ app.post('/api/chat/text', async (req, res) => {
     const [systemPrompt, answerSystemPrompt] = await Promise.all([
       buildOmniSystemPrompt({
         mcpSection,
+        workspaceInstructions: workspaceInstructions || undefined,
         dueReminders: dueLabels,
         modality: 'text',
         fcEnabled: settings.omniFcEnabled,

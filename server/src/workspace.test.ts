@@ -210,7 +210,11 @@ describe('workspace read/search/write tools', () => {
     await assert.rejects(() => workspace.undoCheckpoint('cp_missing_000000'), /not found/i);
   });
 
-  it('preserves existing file permissions across write, edit, delete and undo', async () => {
+  it('preserves existing file permissions across write, edit, delete and undo', async (context) => {
+    if (process.platform === 'win32') {
+      context.skip('POSIX mode bits are not preserved by Windows fs.chmod');
+      return;
+    }
     const permPath = path.join(workspaceDir, 'perm-test.txt');
     await fs.writeFile(permPath, 'original\n', 'utf8');
     await fs.chmod(permPath, 0o640);
@@ -233,5 +237,27 @@ describe('workspace read/search/write tools', () => {
     const serialized = JSON.stringify(listed);
     assert.equal(serialized.includes('dataBase64'), false);
     assert.equal(serialized.includes('move me'), false);
+  });
+
+  it('reads workspace AGENTS.md instructions with confinement and truncation', async () => {
+    const instructionsDir = path.join(tmpRoot, 'instructions-space');
+    await fs.mkdir(instructionsDir, { recursive: true });
+    await fs.writeFile(
+      path.join(instructionsDir, 'AGENTS.md'),
+      '# Project rules\nAlways run the tests before finishing.\n',
+      'utf8'
+    );
+    const text = await workspace.readWorkspaceInstructions(instructionsDir);
+    assert.match(text, /Always run the tests before finishing/);
+
+    const truncated = await workspace.readWorkspaceInstructions(instructionsDir, 12);
+    assert.match(truncated, /truncated/);
+    assert.ok(truncated.length < 40);
+
+    await fs.rm(path.join(instructionsDir, 'AGENTS.md'));
+    await fs.symlink(path.join(outsideDir, 'secret.txt'), path.join(instructionsDir, 'AGENTS.md'));
+    assert.equal(await workspace.readWorkspaceInstructions(instructionsDir), '');
+    await fs.rm(path.join(instructionsDir, 'AGENTS.md'));
+    assert.equal(await workspace.readWorkspaceInstructions(instructionsDir), '');
   });
 });

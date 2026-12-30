@@ -995,6 +995,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <code>delete_file</code>). Leave empty to turn the tools off. Changes ask for
                   confirmation where needed and keep undo checkpoints.
                 </p>
+                <p className="muted-text">
+                  An <code>AGENTS.md</code> in the folder root is automatically loaded as agent instructions.
+                </p>
                 <label className="field-label" htmlFor="workspace-root-input">
                   Folder path
                 </label>
