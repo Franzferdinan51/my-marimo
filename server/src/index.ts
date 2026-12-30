@@ -1610,7 +1610,17 @@ app.post('/api/reflection/undo', async (req, res) => {
 // ── Static SPA serving when web/dist is built ──────────────────────────────
 
 if (fs.existsSync(WEB_DIST_DIR)) {
-  app.use(express.static(WEB_DIST_DIR));
+  app.use(
+    express.static(WEB_DIST_DIR, {
+      setHeaders: (res, filePath) => {
+        // Icons and manifest should revalidate so cached HTML fallbacks or old
+        // icon art don't stick after an upgrade.
+        if (/\.(ico|png|json)$/i.test(filePath) && !filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      }
+    })
+  );
   app.get('/{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api/') || req.path === OMNI_WS_PATH) {
       next();
