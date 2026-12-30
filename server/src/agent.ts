@@ -586,6 +586,7 @@ export class AgentRunner {
   private draining = false;
   private runLocks = new Map<string, Promise<void>>();
   private sessionApproved = new Set<string>();
+  private workspaceRunApprovals = new Map<string, Set<string>>();
 
   constructor(deps: AgentRunnerDeps) {
     this.deps = deps;
@@ -652,7 +653,7 @@ export class AgentRunner {
     await saveAgentRun(run).catch(() => undefined);
   }
 
-  private async makeLoopOptions(): Promise<AgentLoopOptions> {
+  private async makeLoopOptions(runId?: string): Promise<AgentLoopOptions> {
     const tools = await this.deps.buildTools({
       runSubagent: (input) => this.runSubagentTask(input)
     });
@@ -673,7 +674,10 @@ export class AgentRunner {
       autoApprove: this.deps.autoApprove ?? false,
       isToolPreApproved: async (toolName) =>
         this.sessionApproved.has(toolName) || (await isToolAlwaysAllowed(toolName)),
-      isToolSessionApproved: (toolName) => this.sessionApproved.has(toolName),
+      isToolSessionApproved: (toolName) =>
+        WORKSPACE_FILE_TOOLS.has(toolName)
+          ? Boolean(runId && this.workspaceRunApprovals.get(runId)?.has(toolName))
+          : this.sessionApproved.has(toolName),
       onProgress: async (updated) => {
         const latest = await getAgentRun(updated.id).catch(() => null);
         if (latest?.cancelRequested) updated.cancelRequested = true;
@@ -698,7 +702,7 @@ export class AgentRunner {
       return;
     }
 
-    const options = await this.makeLoopOptions();
+    const options = await this.makeLoopOptions(runId);
     // Check the persisted cancel flag after each awaited model/tool step.
     const baseIsCancelled = options.isCancelled;
     options.isCancelled = async () => {
@@ -708,6 +712,9 @@ export class AgentRunner {
     };
     const outcome = await executeAgentRun(run, options);
     await saveAgentRun(outcome);
+    if (['done', 'failed', 'cancelled'].includes(outcome.status)) {
+      this.workspaceRunApprovals.delete(runId);
+    }
   }
 
   resolveApproval(
@@ -730,10 +737,17 @@ export class AgentRunner {
           }
           await allowToolAlways(run.pendingApproval.toolName);
         } else if (scope === 'session') {
-          this.sessionApproved.add(run.pendingApproval.toolName);
+          const toolName = run.pendingApproval.toolName;
+          if (WORKSPACE_FILE_TOOLS.has(toolName)) {
+            const approvedForRun = this.workspaceRunApprovals.get(runId) ?? new Set<string>();
+            approvedForRun.add(toolName);
+            this.workspaceRunApprovals.set(runId, approvedForRun);
+          } else {
+            this.sessionApproved.add(toolName);
+          }
         }
       }
-      const options = await this.makeLoopOptions();
+      const options = await this.makeLoopOptions(runId);
       const resolved = await resolveAgentApproval(run, approved, options);
       await saveAgentRun(resolved);
       if (resolved.status === 'queued') {
@@ -779,7 +793,10 @@ export class AgentRunner {
     const context = typeof input.context === 'string' ? input.context.trim() : '';
     const allTools = await this.deps.buildTools(undefined);
     const subTools = allTools.filter((tool) => !tool.requireConfirm && tool.name !== 'delegate_task');
-    const subMaxSteps = Math.min(4, this.deps.maxSteps ?? DEFAULT_AGENT_MAX_STEPS);
+    const parentMaxSteps = this.deps.getMaxSteps
+      ? await this.deps.getMaxSteps()
+      : (this.deps.maxSteps ?? DEFAULT_AGENT_MAX_STEPS);
+    const subMaxSteps = Math.min(4, parentMaxSteps);
     const systemPrompt = await this.deps.buildSystemPrompt(subTools, { maxSteps: subMaxSteps });
     const answerSystemPrompt = this.deps.buildAnswerSystemPrompt
       ? await this.deps.buildAnswerSystemPrompt(subTools)
