@@ -55,6 +55,7 @@ export interface PublicAppSettings {
   omniModelDir: string;
   omniFcEnabled: boolean;
   omniVisionEnabled: boolean;
+  omniStartMuted: boolean;
   omniUseTts: boolean;
   omniOutputVolume: number;
   omniConnectSound: boolean;
@@ -73,6 +74,7 @@ export interface PublicAppSettings {
   notificationVolume: number;
   lanModeEnabled: boolean;
   lanPort: number;
+  agentMaxSteps: number;
   workspaceRoot: string;
   hasOmniApiKey: boolean;
   omniApiKeyPreview: string;

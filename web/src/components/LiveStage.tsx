@@ -489,7 +489,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         },
         onLevel: (rms) => setInputLevel(rms)
       });
-      const startMuted = options.preserveMute ? muted : false;
+      const startMuted = options.preserveMute ? muted : Boolean(settingsRef.current.omniStartMuted);
       mic.setMuted(startMuted);
       setMuted(startMuted);
       await mic.start();

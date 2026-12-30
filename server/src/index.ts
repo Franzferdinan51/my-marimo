@@ -193,7 +193,10 @@ async function buildAgentPromptForTools(tools: UnifiedTool[]): Promise<string> {
     fcEnabled: false,
     language: settings.omniLanguage
   });
-  return composeAgentSystemPrompt(base, tools, { maxSteps: AGENT_MAX_STEPS, toolCount: tools.length });
+  return composeAgentSystemPrompt(base, tools, {
+    maxSteps: settings.agentMaxSteps,
+    toolCount: tools.length
+  });
 }
 
 async function buildAgentAnswerPrompt(): Promise<string> {
@@ -228,6 +231,7 @@ const agentRunner = new AgentRunner({
   buildSystemPrompt: (tools) => buildAgentPromptForTools(tools),
   buildAnswerSystemPrompt: () => buildAgentAnswerPrompt(),
   maxSteps: AGENT_MAX_STEPS,
+  getMaxSteps: async () => (await loadSettings()).agentMaxSteps,
   timeoutMs: 60_000
 });
 
@@ -593,7 +597,7 @@ app.get('/api/settings', async (req, res) => {
   if (isLanRequest(req)) {
     // Paired LAN clients cannot change workspaceRoot; don't disclose the
     // host's absolute workspace path to them either.
-    const { workspaceRoot: _workspaceRoot, ...lanSettings } = publicSettings;
+    const { workspaceRoot: _workspaceRoot, agentMaxSteps: _agentMaxSteps, ...lanSettings } = publicSettings;
     res.json(lanSettings);
     return;
   }
@@ -613,6 +617,7 @@ app.put('/api/settings', async (req, res) => {
       delete incoming.omniEngineUrl;
       delete incoming.omniGatewayUrl;
       delete incoming.workspaceRoot;
+      delete incoming.agentMaxSteps;
     }
     if (incoming.workspaceRoot !== undefined) {
       if (typeof incoming.workspaceRoot !== 'string') {

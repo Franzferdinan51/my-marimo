@@ -37,7 +37,7 @@ import {
   type PublicAppSettings,
   type RuntimeMode
 } from '../lib/api';
-import { playConnectChime, unlockAudio } from '../lib/alerts';
+import { playConnectChime, previewReminderSound, unlockAudio } from '../lib/alerts';
 
 interface SettingsModalProps {
   open: boolean;
@@ -478,6 +478,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           />
                         </div>
                       </div>
+                      <div>
+                        <label className="field-label" htmlFor="st-context">Context size (tokens)</label>
+                        <select
+                          id="st-context"
+                          className="text-input"
+                          value={settings.omniContextSize}
+                          onChange={(e) => void patch({ omniContextSize: Number(e.target.value) })}
+                        >
+                          <option value={4096}>4096 — light</option>
+                          <option value={8192}>8192 — balanced</option>
+                          <option value={16384}>16384 — default</option>
+                          <option value={32768}>32768 — large</option>
+                        </select>
+                        <p className="muted-text">Used when the managed engine starts.</p>
+                      </div>
                     </details>
                   </div>
                 )}
@@ -631,6 +646,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="checkbox"
                     checked={settings.omniVisionEnabled}
                     onChange={(e) => void patch({ omniVisionEnabled: e.target.checked })}
+                  />
+                </label>
+
+                <label className="toggle-row">
+                  <div>
+                    <strong>Start calls muted</strong>
+                    <span className="muted-text">Join with the microphone muted; unmute from the dock when ready.</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.omniStartMuted)}
+                    onChange={(e) => void patch({ omniStartMuted: e.target.checked })}
                   />
                 </label>
 
@@ -813,6 +840,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => void patch({ muteReminderSound: e.target.checked })}
                   />
                 </label>
+
+                <div className="field-stack">
+                  <label className="field-label">Reflection detail</label>
+                  <div className="segmented">
+                    {(
+                      [
+                        ['concise', 'Concise'],
+                        ['detailed', 'Detailed']
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={settings.reflectionDetail === val ? 'active' : ''}
+                        onClick={() => void patch({ reflectionDetail: val })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="muted-text">How much reflection writes into memory after a conversation.</p>
+                </div>
+
+                <div className="field-stack">
+                  <label className="field-label" htmlFor="st-notif-sound">Reminder sound</label>
+                  <div className="inline-row">
+                    <select
+                      id="st-notif-sound"
+                      className="text-input"
+                      value={settings.notificationSound}
+                      onChange={(e) =>
+                        void patch({
+                          notificationSound: e.target.value as PublicAppSettings['notificationSound']
+                        })
+                      }
+                    >
+                      <option value="chime">Chime</option>
+                      <option value="bell">Bell</option>
+                      <option value="soft-ping">Soft ping</option>
+                      <option value="none">None (silent)</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={() =>
+                        void previewReminderSound(
+                          settings.notificationSound,
+                          settings.notificationVolume
+                        )
+                      }
+                    >
+                      <Play size={14} /> Preview
+                    </button>
+                  </div>
+                </div>
+
+                <div className="field-stack">
+                  <label className="field-label" htmlFor="st-notif-vol">
+                    Notification volume ({settings.notificationVolume}%)
+                  </label>
+                  <input
+                    id="st-notif-vol"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={settings.notificationVolume}
+                    onChange={(e) => void patch({ notificationVolume: Number(e.target.value) })}
+                  />
+                </div>
               </div>
             )}
 
@@ -934,6 +1031,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   </div>
                 )}
+
+                <h3>Agent behavior</h3>
+                <div className="field-stack">
+                  <label className="field-label" htmlFor="st-agent-steps">
+                    Max model steps per agent run
+                  </label>
+                  <input
+                    id="st-agent-steps"
+                    type="number"
+                    min={1}
+                    max={24}
+                    className="text-input"
+                    defaultValue={settings.agentMaxSteps ?? 8}
+                    onBlur={(e) => void patch({ agentMaxSteps: Number(e.target.value) })}
+                  />
+                  <p className="muted-text">
+                    Higher lets the agent chain more tool calls per request (1–24, default 8). Applies to new agent runs.
+                  </p>
+                </div>
               </div>
             )}
 

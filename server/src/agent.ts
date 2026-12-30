@@ -569,6 +569,8 @@ export interface AgentRunnerDeps {
   buildSystemPrompt: (tools: UnifiedTool[]) => Promise<string>;
   buildAnswerSystemPrompt?: (tools: UnifiedTool[]) => Promise<string>;
   maxSteps?: number;
+  /** Dynamic per-run step budget; takes precedence over maxSteps when set. */
+  getMaxSteps?: () => number | Promise<number>;
   timeoutMs?: number;
   autoApprove?: boolean;
 }
@@ -654,12 +656,15 @@ export class AgentRunner {
     const answerSystemPrompt = this.deps.buildAnswerSystemPrompt
       ? await this.deps.buildAnswerSystemPrompt(tools)
       : undefined;
+    const maxSteps = this.deps.getMaxSteps
+      ? await this.deps.getMaxSteps()
+      : (this.deps.maxSteps ?? DEFAULT_AGENT_MAX_STEPS);
     return {
       tools,
       systemPrompt,
       answerSystemPrompt,
       runTextTurn: this.deps.runTextTurn,
-      maxSteps: this.deps.maxSteps ?? DEFAULT_AGENT_MAX_STEPS,
+      maxSteps,
       timeoutMs: this.deps.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
       autoApprove: this.deps.autoApprove ?? false,
       isToolPreApproved: async (toolName) =>

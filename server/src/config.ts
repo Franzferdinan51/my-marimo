@@ -47,6 +47,7 @@ export interface AppSettings {
   omniModelDir: string;
   omniFcEnabled: boolean;
   omniVisionEnabled: boolean;
+  omniStartMuted: boolean;
   omniUseTts: boolean;
   omniOutputVolume: number;
   omniConnectSound: boolean;
@@ -65,6 +66,8 @@ export interface AppSettings {
   notificationVolume: number;
   lanModeEnabled: boolean;
   lanPort: number;
+  /** Agent loop step budget per run (1-24). */
+  agentMaxSteps: number;
   /** Optional Space/workspace folder for the confined file tools ("" = off). */
   workspaceRoot: string;
 }
@@ -103,6 +106,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   omniModelDir: path.join(DATA_DIR, 'models', 'MiniCPM-o-5_5'),
   omniFcEnabled: false,
   omniVisionEnabled: false,
+  omniStartMuted: false,
   omniUseTts: true,
   omniOutputVolume: 100,
   omniConnectSound: true,
@@ -121,6 +125,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notificationVolume: 70,
   lanModeEnabled: false,
   lanPort: DEFAULT_LAN_PORT,
+  agentMaxSteps: 8,
   workspaceRoot: ''
 };
 
@@ -221,6 +226,10 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
       typeof raw.omniVisionEnabled === 'boolean'
         ? raw.omniVisionEnabled
         : DEFAULT_SETTINGS.omniVisionEnabled,
+    omniStartMuted:
+      typeof raw.omniStartMuted === 'boolean'
+        ? raw.omniStartMuted
+        : DEFAULT_SETTINGS.omniStartMuted,
     omniUseTts:
       typeof raw.omniUseTts === 'boolean' ? raw.omniUseTts : DEFAULT_SETTINGS.omniUseTts,
     omniOutputVolume: sanitizeNotificationVolume(
@@ -260,6 +269,11 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
         ? raw.lanModeEnabled
         : DEFAULT_SETTINGS.lanModeEnabled,
     lanPort: sanitizePort(raw.lanPort, DEFAULT_LAN_PORT),
+    agentMaxSteps:
+      typeof raw.agentMaxSteps === 'number' &&
+      Number.isFinite(raw.agentMaxSteps)
+        ? Math.round(Math.min(24, Math.max(1, raw.agentMaxSteps)))
+        : DEFAULT_SETTINGS.agentMaxSteps,
     workspaceRoot:
       typeof raw.workspaceRoot === 'string' &&
       !raw.workspaceRoot.includes('\0') &&

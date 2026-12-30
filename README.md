@@ -12,7 +12,8 @@ A calm, local-first **omni assistant** built for **OpenBMB `MiniCPM-o 5.5`** —
 - **Plain Markdown memory:** `data/SOUL.md`, `data/MEMORY.md`, `data/VOICE.md`, `data/REMINDERS.md`, `data/notes/YYYY-MM-DD.md`, and persistent `data/chats/*.json`.
 - **Original adaptive pond UI:** Light Moss and Dark Moss themes centered around the living Marimo moss-ball presence across wide desktop, narrow corner windows, and mobile portrait.
 - **Opt-in phone / LAN access:** Self-signed HTTPS listener with single-use 6-digit PIN pairing and revocable device tokens. Loopback (`127.0.0.1:3456`) remains the default.
-- **Voice & language controls:** Reply language selector (`English` default, `Chinese`, or `Auto-match`), TTS toggle, output volume slider, and optional custom `.wav` reference voice upload in **Settings → Audio & Video**.
+- **Voice & language controls:** Reply language selector (`English` default, `Chinese`, or `Auto-match`), TTS toggle, output volume slider, start-calls-muted toggle, and optional custom `.wav` reference voice upload in **Settings → Voice & Camera**.
+- **More settings:** **Settings → Memory & Reminders** exposes reflection detail (concise/detailed), reminder sound choice (chime, bell, soft ping, none), volume, and a preview button; **Settings → Connection** exposes the managed runtime context size; **Settings → Workspace** exposes the agent step budget per run (1–24, default 8).
 - **Gated live tool calling + MCP:** Function calling (`fc_mode`) stays off by default for smooth real-time speech on consumer GPUs, and can be toggled on for high-VRAM setups or API backends (with `Allow` / `Always allow` / `Deny` confirmation cards).
 
 ## Requirements
