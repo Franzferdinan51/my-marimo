@@ -5,46 +5,35 @@ import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer } from 'ws';
 import { saveChat, type ChatMode, type StoredChatMessage } from './chats.js';
-import { VOICES_DIR, normalizeEndpoint, type AppSettings, type McpConfig } from './config.js';
+import { VOICES_DIR, type AppSettings, type McpConfig } from './config.js';
 import type { McpManager } from './mcp.js';
 import { buildOmniSystemPrompt } from './memory.js';
 import { savePhotoFromBase64 } from './photos.js';
 import { listDueReminders } from './reminders.js';
+import { collectPluginTools, getPluginRegistry } from './plugins/index.js';
+import type { PluginRegistry } from './plugins/registry.js';
+import type {
+  BackendCapabilities,
+  BackendPluginContext,
+  OmniBackendPlugin
+} from './plugins/types.js';
 import {
   formatMcpRoutingSection,
   getActiveTools,
-  toOpenAiTools,
   type CapturedPhotoInfo,
   type UnifiedTool
 } from './tools.js';
 
+export {
+  buildNormalizedSessionInit,
+  resolveBackendHttpBase,
+  resolveBackendWsUrl,
+  wrapFcUpstreamEvent
+} from './plugins/builtin/minicpm.js';
+
 export const OMNI_WS_PATH = '/ws/omni';
 export const DEFAULT_OMNI_MODEL_ID = 'MiniCPM-o-5.5';
 const BACKEND_INIT_TIMEOUT_MS = 30_000;
-const VOICE_KEYS = new Set([
-  'voice',
-  'ref_audio',
-  'ref_audio_path',
-  'ref_audio_base64',
-  'prompt_wav_path',
-  'tts_ref',
-  'tts_ref_audio',
-  'tts_ref_audio_base64',
-  'tts_ref_audio_path'
-]);
-const FC_FORBIDDEN_LEGACY_KEYS = new Set([
-  'system_prompt',
-  'instructions',
-  'tools',
-  'use_tts',
-  ...VOICE_KEYS
-]);
-const FC_UPSTREAM_TYPES = new Set([
-  'tool_result',
-  'tool_result.delta',
-  'tool_result.done',
-  'standalone_event'
-]);
 
 export interface OmniBackendStatus {
   connected: boolean;
@@ -53,6 +42,10 @@ export interface OmniBackendStatus {
   model: string;
   fcEnabled: boolean;
   activeSession: ActiveOmniSessionInfo | null;
+  /** Id of the backend plugin that produced this status. */
+  backend?: string;
+  /** Capability flags of the active backend plugin. */
+  capabilities?: BackendCapabilities;
   error?: string;
 }
 
@@ -79,94 +72,63 @@ export class OmniUnreachableError extends Error {
   }
 }
 
-export function resolveBackendWsUrl(settings: AppSettings, managedEngineUrl?: string | null): string {
-  if (settings.runtimeMode === 'external-gateway') {
-    const raw = normalizeEndpoint(settings.omniGatewayUrl);
-    if (!raw) throw new Error('Omni gateway URL is not configured.');
-    const parsed = new URL(raw);
-    if (parsed.protocol === 'http:') parsed.protocol = 'ws:';
-    if (parsed.protocol === 'https:') parsed.protocol = 'wss:';
-    return parsed.toString();
-  }
-
-  const engineBase =
-    settings.runtimeMode === 'managed' && managedEngineUrl
-      ? normalizeEndpoint(managedEngineUrl)
-      : normalizeEndpoint(settings.omniEngineUrl);
-  if (!engineBase) throw new Error('Omni engine URL is not configured.');
-  const parsed = new URL(engineBase);
-  parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
-  const cleanPath = parsed.pathname.replace(/\/+$/, '');
-  const nextPath = cleanPath.endsWith('/backend') ? cleanPath : `${cleanPath}/backend`;
-  parsed.pathname = nextPath.replace(/\/{2,}/g, '/');
-  parsed.search = '';
-  return parsed.toString();
-}
-
-export function resolveBackendHttpBase(settings: AppSettings, managedEngineUrl?: string | null): string {
-  if (settings.runtimeMode === 'external-gateway') {
-    const raw = normalizeEndpoint(settings.omniGatewayUrl);
-    if (!raw) return '';
-    const parsed = new URL(raw);
-    if (parsed.protocol === 'ws:') parsed.protocol = 'http:';
-    if (parsed.protocol === 'wss:') parsed.protocol = 'https:';
-    parsed.pathname = parsed.pathname.replace(/\/v1\/realtime\/?$/, '');
-    parsed.search = '';
-    return parsed.toString().replace(/\/+$/, '');
-  }
-
-  const base =
-    settings.runtimeMode === 'managed' && managedEngineUrl
-      ? normalizeEndpoint(managedEngineUrl)
-      : normalizeEndpoint(settings.omniEngineUrl);
-  return base.replace(/\/backend\/?$/, '');
-}
-
 export async function checkOmniBackendStatus(
   settings: AppSettings,
   options: { managedEngineUrl?: string | null; activeSession?: ActiveOmniSessionInfo | null } = {}
 ): Promise<OmniBackendStatus> {
   const activeSession = options.activeSession ?? null;
-  const targetUrl = resolveBackendHttpBase(settings, options.managedEngineUrl);
+  const registry = getPluginRegistry();
+  const plugin = registry.getActiveBackend();
+  const base: Omit<OmniBackendStatus, 'connected' | 'targetUrl'> = {
+    mode: settings.runtimeMode,
+    model: plugin?.modelId ?? DEFAULT_OMNI_MODEL_ID,
+    fcEnabled: settings.omniFcEnabled,
+    activeSession,
+    ...(plugin ? { backend: plugin.id, capabilities: plugin.capabilities } : {})
+  };
+  if (!plugin) {
+    return {
+      ...base,
+      connected: false,
+      targetUrl: '',
+      error: 'No backend plugin is registered.'
+    };
+  }
+
+  const ctx = registry.contextFor(plugin, settings, options.managedEngineUrl ?? null);
+  let targetUrl = '';
+  try {
+    targetUrl = plugin.resolveHttpBase(ctx);
+  } catch {
+    targetUrl = '';
+  }
   if (!targetUrl) {
     return {
+      ...base,
       connected: false,
-      mode: settings.runtimeMode,
       targetUrl: '',
-      model: DEFAULT_OMNI_MODEL_ID,
-      fcEnabled: settings.omniFcEnabled,
-      activeSession,
       error: 'No omni endpoint configured.'
     };
   }
 
-  const probePath = settings.runtimeMode === 'external-gateway' ? '/v1/models' : '/health';
+  const probePath = plugin.statusProbePath?.(ctx) ?? '/health';
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2500);
   try {
-    const headers: Record<string, string> = {};
-    if (settings.runtimeMode === 'external-gateway' && settings.omniApiKey) {
-      headers.Authorization = `Bearer ${settings.omniApiKey}`;
-    }
+    const headers = plugin.authHeaders?.(ctx) ?? {};
     const resp = await fetch(`${targetUrl}${probePath}`, { method: 'GET', headers, signal: controller.signal });
     if (!resp.ok) {
       return {
+        ...base,
         connected: false,
-        mode: settings.runtimeMode,
         targetUrl,
-        model: DEFAULT_OMNI_MODEL_ID,
-        fcEnabled: settings.omniFcEnabled,
-        activeSession,
         error: `Endpoint returned HTTP ${resp.status}.`
       };
     }
     return {
+      ...base,
       connected: true,
-      mode: settings.runtimeMode,
-      targetUrl,
-      model: DEFAULT_OMNI_MODEL_ID,
-      fcEnabled: settings.omniFcEnabled,
-      activeSession
+      targetUrl
     };
   } catch (err) {
     const msg =
@@ -174,84 +136,14 @@ export async function checkOmniBackendStatus(
         ? 'Connection timed out.'
         : `Could not reach MiniCPM-o 5.5 at ${targetUrl}.`;
     return {
+      ...base,
       connected: false,
-      mode: settings.runtimeMode,
       targetUrl,
-      model: DEFAULT_OMNI_MODEL_ID,
-      fcEnabled: settings.omniFcEnabled,
-      activeSession,
       error: msg
     };
   } finally {
     clearTimeout(timer);
   }
-}
-
-export function buildNormalizedSessionInit(options: {
-  rawPayload?: Record<string, unknown>;
-  systemPrompt: string;
-  modality: 'audio' | 'omni';
-  fcEnabled: boolean;
-  tools?: UnifiedTool[];
-  generateAudio?: boolean;
-  refAudioBase64?: string;
-}): Record<string, unknown> {
-  const base: Record<string, unknown> = options.rawPayload ? { ...options.rawPayload } : {};
-  delete base.session_id;
-  for (const key of Object.keys(base)) {
-    if (VOICE_KEYS.has(key) || key.startsWith('ref_audio')) {
-      delete base[key];
-    }
-  }
-
-  base.mode = 'full_duplex';
-  base.input_mode = options.modality;
-
-  if (options.fcEnabled) {
-    for (const key of Object.keys(base)) {
-      if (FC_FORBIDDEN_LEGACY_KEYS.has(key) || key.startsWith('ref_audio')) {
-        delete base[key];
-      }
-    }
-    base.fc_duplex = true;
-    base.generate_audio = options.generateAudio ?? true;
-    if (options.refAudioBase64) {
-      base.tts_prompt_audio = {
-        source: 'base64',
-        format: 'wav',
-        data: options.refAudioBase64
-      };
-    }
-    const openAiTools = options.tools && options.tools.length > 0 ? toOpenAiTools(options.tools) : [];
-    base.system = {
-      segments: [{ kind: 'text', text: options.systemPrompt }],
-      tools: openAiTools
-    };
-  } else {
-    base.fc_duplex = false;
-    base.use_tts = options.generateAudio ?? true;
-    base.system_prompt = options.systemPrompt;
-    if (options.refAudioBase64) {
-      base.ref_audio_base64 = options.refAudioBase64;
-      base.tts_ref_audio_base64 = options.refAudioBase64;
-    }
-  }
-
-  return base;
-}
-
-export function wrapFcUpstreamEvent(event: Record<string, unknown>): Record<string, unknown> | null {
-  const rawType = typeof event.type === 'string' ? event.type : '';
-  let bare = '';
-  if (FC_UPSTREAM_TYPES.has(rawType)) {
-    bare = rawType;
-  } else if (rawType.startsWith('input.') && FC_UPSTREAM_TYPES.has(rawType.slice('input.'.length))) {
-    bare = rawType.slice('input.'.length);
-  } else {
-    return null;
-  }
-  const input: Record<string, unknown> = { ...event, type: bare };
-  return { type: 'input.append', input };
 }
 
 function sendJson(ws: WebSocket, payload: Record<string, unknown>): void {
@@ -283,6 +175,8 @@ interface ActiveSessionHandle {
   info: ActiveOmniSessionInfo;
   clientWs: WebSocket;
   backendWs: WebSocket | null;
+  backend: OmniBackendPlugin;
+  backendCtx: BackendPluginContext;
   backendHttpBase: string;
   backendSessionId: string;
   messages: StoredChatMessage[];
@@ -301,6 +195,8 @@ export interface OmniBridgeDeps {
   loadMcpConfig: () => Promise<McpConfig>;
   mcpManager: McpManager;
   getManagedEngineUrl: () => string | null;
+  /** Plugin registry to resolve backends/tools from (defaults to the shared one). */
+  pluginRegistry?: PluginRegistry;
   setToolConfirmOverride?: (serverId: string, toolName: string, requireConfirm: boolean) => Promise<void>;
 }
 
@@ -310,6 +206,25 @@ export class OmniBridgeManager {
   private textTurnBusy = false;
 
   constructor(private readonly deps: OmniBridgeDeps) {}
+
+  private get registry(): PluginRegistry {
+    return this.deps.pluginRegistry ?? getPluginRegistry();
+  }
+
+  /** Resolve the active backend plugin and the context its calls receive. */
+  private backendFor(settings: AppSettings): {
+    plugin: OmniBackendPlugin;
+    ctx: BackendPluginContext;
+  } {
+    const plugin = this.registry.getActiveBackend();
+    if (!plugin) {
+      throw new Error('No backend plugin is registered.');
+    }
+    return {
+      plugin,
+      ctx: this.registry.contextFor(plugin, settings, this.deps.getManagedEngineUrl())
+    };
+  }
 
   getActiveSessionInfo(): ActiveOmniSessionInfo | null {
     return this.active ? { ...this.active.info } : null;
@@ -366,8 +281,9 @@ export class OmniBridgeManager {
     }
 
     const settings = await this.deps.loadSettings();
-    const wsUrl = resolveBackendWsUrl(settings, this.deps.getManagedEngineUrl());
-    const backendHttpBase = resolveBackendHttpBase(settings, this.deps.getManagedEngineUrl());
+    const { plugin, ctx } = this.backendFor(settings);
+    const wsUrl = plugin.resolveWsUrl(ctx);
+    const backendHttpBase = plugin.resolveHttpBase(ctx);
     const systemPrompt =
       options.systemPrompt ??
       (await buildOmniSystemPrompt({
@@ -381,10 +297,7 @@ export class OmniBridgeManager {
     let backendSessionId = '';
     let ws: WebSocket | null = null;
     try {
-      const headers: Record<string, string> = {};
-      if (settings.runtimeMode === 'external-gateway' && settings.omniApiKey) {
-        headers.Authorization = `Bearer ${settings.omniApiKey}`;
-      }
+      const headers = plugin.authHeaders?.(ctx) ?? {};
       ws = new WebSocket(wsUrl, { headers });
       const socket = ws;
 
@@ -412,7 +325,7 @@ export class OmniBridgeManager {
         socket.on('open', () => {
           sendJson(socket, {
             type: 'session.init',
-            payload: {
+            payload: plugin.buildTextTurnInit?.(ctx, { systemPrompt }) ?? {
               mode: 'turn_based',
               use_tts: false,
               system_prompt: systemPrompt
@@ -559,9 +472,12 @@ export class OmniBridgeManager {
 
     let wsUrl: string;
     let backendHttpBase: string;
+    let backend: OmniBackendPlugin;
+    let backendCtx: BackendPluginContext;
     try {
-      wsUrl = resolveBackendWsUrl(settings, this.deps.getManagedEngineUrl());
-      backendHttpBase = resolveBackendHttpBase(settings, this.deps.getManagedEngineUrl());
+      ({ plugin: backend, ctx: backendCtx } = this.backendFor(settings));
+      wsUrl = backend.resolveWsUrl(backendCtx);
+      backendHttpBase = backend.resolveHttpBase(backendCtx);
     } catch (err) {
       sendJson(clientWs, makeErrorEvent('config_error', err instanceof Error ? err.message : String(err)));
       clientWs.close(1011);
@@ -571,11 +487,19 @@ export class OmniBridgeManager {
     const modality: 'audio' | 'omni' = opts.modality;
     const fcEnabled = settings.omniFcEnabled;
     let sessionHandle: ActiveSessionHandle | null = null;
+    const pluginTools = fcEnabled
+      ? await collectPluginTools(this.registry, settings, this.deps.getManagedEngineUrl())
+      : [];
     const activeTools = fcEnabled
-      ? getActiveTools(this.deps.mcpManager, mcpConfig, {
-          capturePhoto: (photoOpts) =>
-            sessionHandle ? this.captureSessionPhoto(sessionHandle, photoOpts) : Promise.resolve(null)
-        })
+      ? getActiveTools(
+          this.deps.mcpManager,
+          mcpConfig,
+          {
+            capturePhoto: (photoOpts) =>
+              sessionHandle ? this.captureSessionPhoto(sessionHandle, photoOpts) : Promise.resolve(null)
+          },
+          pluginTools
+        )
       : [];
     const toolMap = new Map<string, UnifiedTool>(activeTools.map((t) => [t.name, t]));
 
@@ -592,6 +516,8 @@ export class OmniBridgeManager {
       info,
       clientWs,
       backendWs: null,
+      backend,
+      backendCtx,
       backendHttpBase,
       backendSessionId: '',
       messages: [],
@@ -744,9 +670,11 @@ export class OmniBridgeManager {
         return;
       }
 
-      const wrapped = wrapFcUpstreamEvent(event);
-      if (wrapped) {
-        sendJson(handle.backendWs, wrapped);
+      const units = handle.backend.translateClientUnit
+        ? handle.backend.translateClientUnit(handle.backendCtx, event)
+        : [event];
+      for (const unit of units) {
+        sendJson(handle.backendWs, unit);
       }
     });
 
@@ -801,7 +729,7 @@ export class OmniBridgeManager {
       }
     }
 
-    const normalizedPayload = buildNormalizedSessionInit({
+    const normalizedPayload = handle.backend.buildSessionInit(handle.backendCtx, {
       rawPayload,
       systemPrompt,
       modality: requestedModality,
@@ -812,10 +740,7 @@ export class OmniBridgeManager {
       refAudioBase64
     });
 
-    const headers: Record<string, string> = {};
-    if (settings.runtimeMode === 'external-gateway' && settings.omniApiKey) {
-      headers.Authorization = `Bearer ${settings.omniApiKey}`;
-    }
+    const headers = handle.backend.authHeaders?.(handle.backendCtx) ?? {};
 
     const backendWs = new WebSocket(wsUrl, { headers });
     handle.backendWs = backendWs;
@@ -839,6 +764,11 @@ export class OmniBridgeManager {
       } catch {
         return;
       }
+      if (handle.backend.translateUpstreamEvent) {
+        const translated = handle.backend.translateUpstreamEvent(handle.backendCtx, event);
+        if (!translated) return;
+        event = translated;
+      }
       const type = String(event.type ?? '');
 
       if (type === 'session.created' || type === 'initialized') {
@@ -850,7 +780,9 @@ export class OmniBridgeManager {
           ...event,
           chat_id: handle.info.chatId,
           marimo_fc_enabled: handle.info.fcEnabled,
-          marimo_modality: handle.info.modality
+          marimo_modality: handle.info.modality,
+          marimo_backend: handle.backend.id,
+          marimo_capabilities: handle.backend.capabilities
         });
         return;
       }

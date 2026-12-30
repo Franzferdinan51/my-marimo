@@ -39,7 +39,7 @@ export interface UnifiedTool {
   displayName: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  source: 'builtin' | 'mcp';
+  source: 'builtin' | 'mcp' | 'plugin';
   serverId?: string;
   serverName?: string;
   originalName?: string;
@@ -474,7 +474,8 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
 export function getActiveTools(
   mcpManager: Pick<McpManager, 'getStatuses' | 'callTool'>,
   mcpConfig: McpConfig,
-  context?: BuiltinToolContext
+  context?: BuiltinToolContext,
+  pluginTools: UnifiedTool[] = []
 ): UnifiedTool[] {
   const builtins = getBuiltinTools(context);
   // Reserve built-in tool names first so colliding MCP tools are prefixed instead of renaming built-ins.
@@ -507,8 +508,19 @@ export function getActiveTools(
     }
   }
 
+  // Plugin-contributed tools merge last, with the same collision prefixing as MCP.
+  const mergedPluginTools: UnifiedTool[] = [];
+  for (const tool of pluginTools) {
+    let exposedName = tool.name;
+    if (usedNames.has(exposedName)) {
+      exposedName = `${tool.serverId ?? 'plugin'}__${tool.name}`;
+    }
+    usedNames.add(exposedName);
+    mergedPluginTools.push({ ...tool, name: exposedName });
+  }
+
   // Expose active MCP tools before local Markdown tools so external integrations are not overshadowed.
-  return [...mcpTools, ...builtins];
+  return [...mcpTools, ...builtins, ...mergedPluginTools];
 }
 
 function normalizeMcpInstructions(raw?: string): string {
@@ -634,7 +646,8 @@ function formatCompactToolSignature(tool: UnifiedTool): string {
     rawDesc.length <= MAX_COMPACT_DESC_CHARS
       ? rawDesc
       : `${rawDesc.slice(0, MAX_COMPACT_DESC_CHARS - 3).trimEnd()}...`;
-  const src = tool.source === 'mcp' && tool.serverName ? ` [${tool.serverName}]` : ' [local]';
+  const src =
+    tool.source !== 'builtin' && tool.serverName ? ` [${tool.serverName}]` : ' [local]';
   return `- ${tool.name}(${params})${src}: ${shortDesc}`;
 }
 
@@ -689,7 +702,7 @@ export function parseTextToolCall(text: string): ParsedTextToolCall | null {
 
 export interface TextToolRunResult {
   reply: string;
-  usedTools: Array<{ name: string; source: 'builtin' | 'mcp'; serverName?: string }>;
+  usedTools: Array<{ name: string; source: 'builtin' | 'mcp' | 'plugin'; serverName?: string }>;
 }
 
 export async function runTextChatWithTools(
@@ -709,7 +722,7 @@ export async function runTextChatWithTools(
   const toolMap = new Map(options.tools.map((t) => [t.name, t]));
   const maxSteps = options.maxSteps ?? 4;
   const conversation = initialMessages.map((m) => ({ role: m.role, content: m.content }));
-  const usedTools: Array<{ name: string; source: 'builtin' | 'mcp'; serverName?: string }> = [];
+  const usedTools: Array<{ name: string; source: 'builtin' | 'mcp' | 'plugin'; serverName?: string }> = [];
 
   for (let step = 0; step < maxSteps; step += 1) {
     const reply = (
