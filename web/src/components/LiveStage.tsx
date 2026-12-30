@@ -62,6 +62,25 @@ interface LiveStageProps {
 const CAPTION_HOLD_MS = 12_000;
 const CAPTION_JOIN_WINDOW_MS = 3_500;
 const CAPTION_JOIN_MAX_CHARS = 420;
+const VISION_OFF_PREF_KEY = 'my-marimo.vision-off';
+
+function readVisionOffPref(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(VISION_OFF_PREF_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeVisionOffPref(off: boolean): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (off) window.localStorage.setItem(VISION_OFF_PREF_KEY, '1');
+    else window.localStorage.removeItem(VISION_OFF_PREF_KEY);
+  } catch {
+    // Storage can be unavailable in private mode; keep the in-memory choice.
+  }
+}
 
 type CaptionPhase = 'streaming' | 'recent' | 'dimmed';
 
@@ -123,7 +142,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   const callSeqRef = useRef(0);
   const visionSeqRef = useRef(0);
   const startingRef = useRef(false);
-  const visionOffByUserRef = useRef(false);
+  const visionOffByUserRef = useRef(readVisionOffPref());
   const liveStateRef = useRef(liveState);
   liveStateRef.current = liveState;
   const micRef = useRef<OmniAudioCapture | null>(null);
@@ -242,6 +261,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   useEffect(() => {
     // Re-enabling vision in Settings should take effect on the next call.
     visionOffByUserRef.current = false;
+    writeVisionOffPref(false);
   }, [settings.omniVisionEnabled]);
 
   useEffect(() => {
@@ -288,6 +308,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
     // cannot tear down the next call started while switching vision.
     callSeqRef.current += 1;
     startingRef.current = false;
+    suppressConnectChimeRef.current = false;
     clientRef.current?.close(reason);
     clientRef.current = null;
     stopAllMedia({ keepVideo: options.keepVideo });
@@ -360,6 +381,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
 
     setStatusError('');
     setBusyConflict(false);
+    setToolConfirm(null);
     setLiveState('connecting');
     clearCaptionHoldTimer();
     setCaptionText('');
@@ -371,14 +393,26 @@ export const LiveStage: React.FC<LiveStageProps> = ({
     lastTurnCompletedAtRef.current = 0;
 
     // Synchronously unlock Web Audio inside the user's tap/click gesture for iOS Safari & Android Chrome.
-    const player = new OmniAudioPlayer(
-      (rms) => {
-        setOutputLevel(rms);
-        setIsSpeaking(rms > 0.04);
-      },
-      (settings.omniOutputVolume ?? 100) / 100
-    );
-    player.prime();
+    // A construction failure must not leave startingRef stuck true and block every later call.
+    const player = (() => {
+      try {
+        const p = new OmniAudioPlayer(
+          (rms) => {
+            setOutputLevel(rms);
+            setIsSpeaking(rms > 0.04);
+          },
+          (settings.omniOutputVolume ?? 100) / 100
+        );
+        p.prime();
+        return p;
+      } catch (err) {
+        startingRef.current = false;
+        setLiveState('idle');
+        setStatusError(err instanceof Error ? err.message : 'Could not start audio on this device.');
+        return null;
+      }
+    })();
+    if (!player) return;
     playerRef.current = player;
     if (settingsRef.current.omniConnectSound ?? true) {
       void unlockAudio();
@@ -512,6 +546,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         stopAllMedia();
         clientRef.current?.disconnect();
         clientRef.current = null;
+        setToolConfirm(null);
         setVisionSource('off');
         setSwitchingVision(false);
         setLiveState('idle');
@@ -520,6 +555,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       onClosed: (_reason, chatId) => {
         if (!isCurrent()) return;
         stopAllMedia();
+        setToolConfirm(null);
         setVisionSource('off');
         setSwitchingVision(false);
         setLiveState('idle');
@@ -558,16 +594,23 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       }
       micRef.current = mic;
 
-      if (desiredVision !== 'off' && (!options.reuseExistingVideo || !videoRef.current)) {
+      const existingVideo = videoRef.current;
+      const canReuseExistingVideo =
+        Boolean(existingVideo) &&
+        existingVideo?.getSource() === desiredVision &&
+        (desiredVision !== 'camera' || existingVideo?.getFacing() === facing);
+      if (desiredVision !== 'off' && !canReuseExistingVideo) {
         try {
           await acquireVideo(desiredVision, facing, () => !isCurrent());
           if (!isCurrent()) return;
         } catch (cameraErr) {
+          if (!isCurrent()) return;
           // A camera problem should not kill the microphone or the voice call.
           stopVideoOnly();
           setVideoStream(null);
           setVisionSource('off');
           visionOffByUserRef.current = true;
+          writeVisionOffPref(true);
           activeModalityRef.current = 'audio';
           effectiveModality = 'audio';
           setStatusError(
@@ -614,6 +657,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
 
   const switchVision = async (nextSource: VisionSource, nextFacing = facing) => {
     visionOffByUserRef.current = nextSource === 'off';
+    writeVisionOffPref(nextSource === 'off');
     const visionSeq = ++visionSeqRef.current;
     const wasConnecting = liveStateRef.current === 'connecting';
     if (wasConnecting) {
@@ -645,14 +689,32 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       );
     } catch (err) {
       if (visionSeqRef.current !== visionSeq || callSeqRef.current !== callSeqBefore) return;
+      const restartAudioOnly = wasConnecting || liveStateRef.current === 'active';
       setStatusError(
         err instanceof Error
           ? err.message
           : 'Camera permission was denied or unavailable. Check browser site permissions.'
       );
       visionOffByUserRef.current = true;
+      writeVisionOffPref(true);
+      activeModalityRef.current = 'audio';
       setVisionSource('off');
       setVideoStream(null);
+      if (!restartAudioOnly) return;
+      // A failed switch during a live call used to leave the server in omni
+      // mode with no camera frames, so appendUnit dropped all audio. Reconnect
+      // in audio-only mode so the call stays usable.
+      if (liveStateRef.current === 'active') {
+        endCall('switch_vision_failed', { keepVideo: false, keepMute: true });
+      }
+      setSwitchingVision(true);
+      suppressConnectChimeRef.current = true;
+      void startCall({
+        takeover: true,
+        forceVision: 'off',
+        reuseExistingVideo: false,
+        preserveMute: true
+      });
       return;
     }
 

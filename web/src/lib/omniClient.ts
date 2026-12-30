@@ -258,6 +258,9 @@ export class OmniRealtimeClient {
 
     if (type === 'session.closed') {
       this.ready = false;
+      const ws = this.ws;
+      this.ws = null;
+      ws?.close();
       this.callbacks.onClosed?.(
         String(event.reason ?? 'closed'),
         typeof event.chat_id === 'string' ? event.chat_id : undefined
