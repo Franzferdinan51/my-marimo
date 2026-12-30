@@ -10,6 +10,7 @@ export interface SkillMetadata {
   description: string;
   dirName: string;
   filePath: string;
+  updatedAt?: string;
 }
 
 export interface ParsedSkill extends SkillMetadata {
@@ -159,7 +160,10 @@ export async function listSkills(): Promise<SkillMetadata[]> {
 
   const skills: SkillMetadata[] = [];
   const sortedDirs = entries
-    .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+    .filter(
+      (entry) =>
+        entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith('.')
+    )
     .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b));
 
@@ -168,14 +172,18 @@ export async function listSkills(): Promise<SkillMetadata[]> {
     if (!skillPath) continue;
 
     try {
-      const raw = await fs.readFile(skillPath, 'utf8');
+      const [raw, stat] = await Promise.all([
+        fs.readFile(skillPath, 'utf8'),
+        fs.stat(skillPath)
+      ]);
       const parsed = parseSkillMarkdown(raw, dirName);
       if (parsed) {
         skills.push({
           name: parsed.name,
           description: parsed.description,
           dirName,
-          filePath: `skills/${dirName}/SKILL.md`
+          filePath: `skills/${dirName}/SKILL.md`,
+          updatedAt: stat.mtime.toISOString()
         });
       }
     } catch {
@@ -228,4 +236,102 @@ export function formatSkillCatalog(skills: SkillMetadata[]): string {
     'Call `load_skill` with a skill name only when the task matches:',
     ...lines
   ].join('\n');
+}
+
+export function normalizeSkillSlug(raw: string): string | null {
+  const slug = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  if (!slug || !/^[a-z0-9][a-z0-9-]*$/.test(slug)) return null;
+  return slug;
+}
+
+export interface SaveSkillInput {
+  name: string;
+  description: string;
+  body: string;
+}
+
+export interface SaveSkillResult {
+  skill: SkillMetadata;
+  created: boolean;
+}
+
+/**
+ * Create or update a local Markdown skill under data/skills/<slug>/SKILL.md.
+ * Writes atomically and rejects unsafe slugs, symlinked targets, and oversized bodies.
+ */
+export async function saveSkill(input: SaveSkillInput): Promise<SaveSkillResult> {
+  const dirName = normalizeSkillSlug(input.name);
+  if (!dirName) {
+    throw new Error('Skill name must contain at least one letter or number (a-z, 0-9, hyphens).');
+  }
+  const description = input.description.replace(/\s+/g, ' ').trim();
+  if (!description) {
+    throw new Error('Skill description is required.');
+  }
+  if (description.length > MAX_SKILL_DESCRIPTION_CHARS) {
+    throw new Error(`Skill description must be ${MAX_SKILL_DESCRIPTION_CHARS} characters or fewer.`);
+  }
+  const body = input.body.replace(/\r\n/g, '\n').trim();
+  if (!body) {
+    throw new Error('Skill instructions body is required.');
+  }
+  if (body.length > MAX_SKILL_BODY_CHARS) {
+    throw new Error(`Skill body must be ${MAX_SKILL_BODY_CHARS} characters or fewer.`);
+  }
+
+  await fs.mkdir(SKILLS_DIR, { recursive: true });
+  const skillDir = path.join(SKILLS_DIR, dirName);
+  const skillFile = path.join(skillDir, 'SKILL.md');
+
+  const dirStat = await fs.lstat(skillDir).catch(() => null);
+  if (dirStat?.isSymbolicLink()) {
+    throw new Error('Refusing to write through a symlinked skill directory.');
+  }
+  if (dirStat && !dirStat.isDirectory()) {
+    throw new Error('A non-directory file already exists with that skill name.');
+  }
+  const existingStat = await fs.lstat(skillFile).catch(() => null);
+  if (existingStat?.isSymbolicLink()) {
+    throw new Error('Refusing to write through a symlinked SKILL.md.');
+  }
+  if (existingStat && !existingStat.isFile()) {
+    throw new Error('SKILL.md exists but is not a regular file.');
+  }
+
+  await fs.mkdir(skillDir, { recursive: true });
+  const content = `---\nname: ${dirName}\ndescription: ${description}\n---\n\n${body}\n`;
+  const tmpFile = path.join(skillDir, `.SKILL.md.tmp-${process.pid}-${Date.now()}`);
+  await fs.writeFile(tmpFile, content, { encoding: 'utf8', mode: 0o644 });
+  await fs.rename(tmpFile, skillFile);
+  const stat = await fs.stat(skillFile);
+
+  return {
+    created: !existingStat,
+    skill: {
+      name: dirName,
+      description,
+      dirName,
+      filePath: `skills/${dirName}/SKILL.md`,
+      updatedAt: stat.mtime.toISOString()
+    }
+  };
+}
+
+/** Archive a skill (never hard-deletes) so it is recoverable from data/skills/.archive/. */
+export async function archiveSkill(name: string): Promise<{ archived: boolean; archivePath?: string }> {
+  const slug = normalizeSkillSlug(name);
+  if (!slug) return { archived: false };
+  const contained = await resolveContainedSkillPath(slug);
+  if (!contained) return { archived: false };
+  const skillDir = path.dirname(contained);
+  const archiveRoot = path.join(SKILLS_DIR, '.archive');
+  const archiveDir = path.join(archiveRoot, `${slug}-${Date.now()}`);
+  await fs.mkdir(archiveRoot, { recursive: true });
+  await fs.rename(skillDir, archiveDir);
+  return { archived: true, archivePath: `skills/.archive/${path.basename(archiveDir)}` };
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
+  Bot,
   Camera,
   Captions,
   HelpCircle,
@@ -51,6 +52,7 @@ interface LiveStageProps {
   isLanClient: boolean;
   onToggleTheme: () => void;
   onOpenMemory: (path?: string) => void;
+  onOpenAgent: () => void;
   onOpenSettings: () => void;
   onRefreshStatus: () => void;
   onLiveActiveChange: (active: boolean) => void;
@@ -79,6 +81,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   isLanClient,
   onToggleTheme,
   onOpenMemory,
+  onOpenAgent,
   onOpenSettings,
   onRefreshStatus,
   onLiveActiveChange,
@@ -682,6 +685,15 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         </div>
 
         <div className="top-actions">
+          <button
+            type="button"
+            className="icon-pill"
+            onClick={onOpenAgent}
+            aria-label="Agent"
+            title="Agent, skills & automations"
+          >
+            <Bot size={17} />
+          </button>
           <button
             type="button"
             className="icon-pill"

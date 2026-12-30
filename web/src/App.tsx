@@ -11,6 +11,7 @@ import {
   type ScheduledReminder
 } from './lib/api';
 import { playReminderChime } from './lib/alerts';
+import { AgentDrawer } from './components/AgentDrawer';
 import { LiveStage } from './components/LiveStage';
 import { MemoryDrawer } from './components/MemoryDrawer';
 import { OnboardingModal } from './components/OnboardingModal';
@@ -24,6 +25,7 @@ export const App: React.FC = () => {
   const [isLanClient, setIsLanClient] = useState(false);
   const [needsPairing, setNeedsPairing] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [memoryInitialPath, setMemoryInitialPath] = useState('MEMORY.md');
   const [memoryRefreshKey, setMemoryRefreshKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -181,6 +183,7 @@ export const App: React.FC = () => {
           setMemoryInitialPath(file);
           setMemoryOpen(true);
         }}
+        onOpenAgent={() => setAgentOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onRefreshStatus={() => void getOmniStatus().then(setOmniStatus).catch(() => {})}
         onLiveActiveChange={(active) => {
@@ -195,6 +198,8 @@ export const App: React.FC = () => {
         refreshKey={memoryRefreshKey}
         onClose={() => setMemoryOpen(false)}
       />
+
+      <AgentDrawer open={agentOpen} onClose={() => setAgentOpen(false)} />
 
       <SettingsModal
         open={settingsOpen}

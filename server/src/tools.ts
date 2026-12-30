@@ -1,5 +1,10 @@
 import { searchChats } from './chats.js';
 import {
+  createAutomation,
+  loadAutomations,
+  scheduleFromToolArgs
+} from './automations.js';
+import {
   appendDailyNote,
   appendPinnedMemory,
   appendReminder,
@@ -18,6 +23,7 @@ import type { McpConfig } from './config.js';
 import type { McpManager, McpServerStatus } from './mcp.js';
 import { snoozeReminder } from './reminders.js';
 import { listSkills, loadSkillByName } from './skills.js';
+import { getExtraBuiltinTools } from './builtin-extra-tools.js';
 
 export interface CapturedPhotoInfo {
   file: string;
@@ -32,6 +38,7 @@ export interface BuiltinToolContext {
     note?: string;
     saveNote?: boolean;
   }) => Promise<CapturedPhotoInfo | null>;
+  runSubagent?: (input: { goal: string; context?: string }) => Promise<string>;
 }
 
 export interface UnifiedTool {
@@ -76,6 +83,7 @@ function formatRemoveResult(
 }
 
 export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
+  const runSubagent = context?.runSubagent;
   return [
     {
       name: 'jot_note',
@@ -467,7 +475,8 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
         }
         return `# Skill: ${skill.name}\n\n${skill.body}`;
       }
-    }
+    },
+    ...getExtraBuiltinTools(runSubagent)
   ];
 }
 

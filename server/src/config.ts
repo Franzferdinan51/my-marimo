@@ -17,6 +17,9 @@ export const MCP_CONFIG_PATH = path.join(DATA_DIR, 'mcp.json');
 export const CERTS_DIR = path.join(DATA_DIR, 'certs');
 export const VOICES_DIR = path.join(DATA_DIR, 'voices');
 export const LAN_DEVICES_PATH = path.join(DATA_DIR, 'lan-devices.json');
+export const AGENT_DIR = path.join(DATA_DIR, 'agent');
+export const AGENT_RUNS_DIR = path.join(AGENT_DIR, 'runs');
+export const AUTOMATIONS_PATH = path.join(DATA_DIR, 'automations.json');
 
 export type NotificationSound = 'chime' | 'bell' | 'soft-ping' | 'none';
 export type GrowthFeedbackMode = 'review' | 'auto-summary' | 'quiet';

@@ -79,7 +79,7 @@ Mobile browsers block microphone and camera access on plain HTTP. To use My Mari
 
 ## Built-in Tools & Skills
 
-All tools and skills are gated behind **`omniFcEnabled`** (off by default under **Settings → Audio & Video** so live speech stays smooth on consumer GPUs). When enabled, Marimo exposes 11 built-in local tools (no confirmation prompt) alongside any connected MCP servers:
+All tools and skills are gated behind **`omniFcEnabled`** (off by default under **Settings → Audio & Video** so live speech stays smooth on consumer GPUs) for live voice/video calls and typed chat. When enabled, Marimo exposes 14 built-in local tools (no confirmation prompt) alongside any connected MCP servers; the **Agent** drawer always provides tools to agent runs:
 
 | Tool | What it does |
 |---|---|
@@ -94,9 +94,23 @@ All tools and skills are gated behind **`omniFcEnabled`** (off by default under 
 | `remove_memory` | Removes a matched pinned fact from `MEMORY.md` or style cue from `VOICE.md`. |
 | `take_photo` | Saves a snapshot from the active live camera or screen share to `data/photos/` (requesting a fresh high-res frame when available, falling back to the last streamed frame) and optionally logs it in today's daily note. |
 | `load_skill` | Loads the full `SKILL.md` instructions for a skill in `data/skills/`. |
+| `create_skill` | Creates or updates a Markdown skill in `data/skills/<slug>/SKILL.md` (name, description, body). |
+| `schedule_automation` | Schedules a recurring or one-time autonomous agent task (`interval`, `daily`, or `once`). |
+| `list_automations` | Lists scheduled automations with their schedule, enabled state, next run, and last status. |
+| `delegate_task` | Agent runs only: hands a bounded side inquiry to an isolated subagent and returns its summary. |
 
 - **External MCP tools:** Stdio and Streamable HTTP servers configured in `data/mcp.json` (template in `data/mcp.example.json`) expose their enabled tools alongside the built-ins (listed first so external integrations are not overshadowed). Per-server `requireConfirm` and `toolConfirmOverrides` prompt with `Allow` / `Always allow` / `Deny` cards during live voice/video calls; typed `turn_based` chat skips tools that still require confirmation.
 - **On-demand skills:** Skills are Markdown workflows (`data/skills/<name>/SKILL.md` with `name` and `description` frontmatter). Only each skill's name and description are added to the prompt; full instructions load when Marimo calls `load_skill`. Starter templates (`daily-review`, `meeting-notes`) live in `skills.example/` — copy any folder into `data/skills/` to activate it. Personal skills stay private in gitignored `data/skills/`.
+
+## Omni Agent
+
+Open the **Agent** button (robot icon in the top bar) for three workspaces:
+
+- **Runs** — Give the agent a goal; it works through tools step by step on MiniCPM-o (up to 8 model steps), persisting a transcript under `data/agent/runs/<id>.json`. Every tool call and result is shown in the run timeline. Confirmation-gated tools pause the run (`Needs approval`) until you click **Allow** or **Deny**. Runs can be cancelled; interrupted runs are marked failed on server restart.
+- **Skills** — Create, edit, and archive Markdown skills from the UI. Archiving moves a skill to `data/skills/.archive/` instead of deleting it. The agent can also author skills with `create_skill`.
+- **Automations** — Schedule agent goals as `interval` (minutes), `daily` (local HH:MM), or `once` (ISO date-time). The server checks due automations every 30 seconds while running, records `lastStatus` / `lastResult` / `lastError`, and advances `nextRunAt`. One-time jobs disable themselves after firing. Automations cannot grant tool approvals, so a confirmation-gated tool stops the run with an error.
+
+The agent run loop and UI use the same single MiniCPM-o engine session as live voice: a live call blocks a run until it ends (the run fails with the busy message). Concurrent runs are queued in the server; subagents run sequentially. API routes: `GET/POST /api/agent/runs`, `GET /api/agent/runs/:id`, `POST /api/agent/runs/:id/approve|cancel`, `DELETE /api/agent/runs/:id`, `GET /api/skills`, `GET/PUT/DELETE /api/skills/:name`, and `GET/POST /api/automations`, `PUT/DELETE /api/automations/:id`, `POST /api/automations/:id/run`.
 
 ---
 
@@ -125,6 +139,9 @@ Everything Marimo knows lives in `data/` (gitignored except `data/mcp.example.js
 - `notes/YYYY-MM-DD.md`: daily notes and reflection wrap-ups.
 - `photos/*.jpg|png`: camera/screen snapshots saved by `take_photo` during live video calls (served via `/api/photos/:filename`).
 - `chats/*.json`: persistent conversation threads (tagged `voice`, `omni`, or `text`).
+- `agent/runs/*.json`: persisted agent run transcripts, steps, tool use, and approval state.
+- `automations.json`: scheduled agent goals with next/last run metadata.
+- `skills/.archive/`: archived skills (moved out of `data/skills/` rather than deleted).
 - `models/MiniCPM-o-5_5/`: 10-file GGUF model pack (root model + `vision/`, `audio/`, `tts/`, `token2wav-gguf/`).
 - `bin/llama-omni-server`: optional locally built/installed omni engine binary.
 - `certs/lan-cert.pem` & `certs/lan-key.pem`: self-signed LAN HTTPS certificate/key (mode `0600`).
@@ -156,3 +173,4 @@ There is no lint script yet.
 - Local `MiniCPM-o 5.5` requires ~23.3 GB disk and substantial RAM/VRAM; lightweight CPU-only machines should connect to a remote gateway or API instead.
 - Web app includes a PWA manifest but no offline service worker.
 - Loopback HTTP (`127.0.0.1:3456`) intentionally has no auth token and rejects non-loopback `Origin` headers; keep `HOST` on `127.0.0.1` and use the opt-in LAN HTTPS toggle for mobile devices.
+- **Agent runs and automations** share the single MiniCPM-o session: they cannot run in parallel with a live call, and scheduled automations only fire while the server process is running (an overdue one-time or recurring job fires once at startup). Tool approvals are per-run Allow/Deny — there is no persistent session/permanent approval allowlist yet. Chat and note search remain linear file scans (no SQLite/FTS index).

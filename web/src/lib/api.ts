@@ -468,3 +468,156 @@ export const toggleMcpServer = (id: string, enabled: boolean) =>
       body: JSON.stringify({ enabled })
     }
   );
+
+// ── Agent runs, skills, automations ─────────────────────────────────────────
+
+export type AgentRunStatus =
+  | 'queued'
+  | 'running'
+  | 'awaiting_approval'
+  | 'done'
+  | 'failed'
+  | 'cancelled';
+
+export interface AgentStep {
+  id: string;
+  kind: 'tool_call' | 'tool_result' | 'approval' | 'answer' | 'error';
+  at: string;
+  name?: string;
+  args?: Record<string, unknown>;
+  content?: string;
+  source?: 'builtin' | 'mcp';
+  serverName?: string;
+  stepNumber?: number;
+}
+
+export interface AgentPendingApproval {
+  toolName: string;
+  displayName: string;
+  args: Record<string, unknown>;
+  source: 'builtin' | 'mcp';
+  serverName?: string;
+  reason: string;
+}
+
+export interface AgentRun {
+  id: string;
+  title: string;
+  goal: string;
+  status: AgentRunStatus;
+  createdAt: string;
+  updatedAt: string;
+  steps: AgentStep[];
+  usedTools: Array<{ name: string; source: 'builtin' | 'mcp'; serverName?: string }>;
+  modelSteps: number;
+  source: 'ui' | 'automation' | 'api';
+  automationId?: string;
+  result?: string;
+  error?: string;
+  pendingApproval?: AgentPendingApproval;
+  cancelRequested?: boolean;
+}
+
+export interface SkillMetadata {
+  name: string;
+  description: string;
+  dirName: string;
+  filePath: string;
+  updatedAt?: string;
+}
+
+export interface SkillDetail {
+  name: string;
+  description: string;
+  body: string;
+  filePath: string;
+}
+
+export type AutomationSchedule =
+  | { kind: 'interval'; minutes: number }
+  | { kind: 'daily'; time: string }
+  | { kind: 'once'; at: string };
+
+export interface Automation {
+  id: string;
+  name: string;
+  prompt: string;
+  schedule: AutomationSchedule;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  nextRunAt: string;
+  lastRunAt?: string;
+  lastStatus?: 'ok' | 'error' | 'running';
+  lastResult?: string;
+  lastError?: string;
+}
+
+export const listAgentRuns = (limit = 30) =>
+  requestJson<{ runs: AgentRun[] }>(`/api/agent/runs?limit=${limit}`);
+export const createAgentRun = (goal: string, title?: string) =>
+  requestJson<{ run: AgentRun }>('/api/agent/runs', {
+    method: 'POST',
+    body: JSON.stringify({ goal, title })
+  });
+export const getAgentRun = (id: string) =>
+  requestJson<{ run: AgentRun }>(`/api/agent/runs/${encodeURIComponent(id)}`);
+export const approveAgentRun = (id: string, approved: boolean) =>
+  requestJson<{ run: AgentRun }>(`/api/agent/runs/${encodeURIComponent(id)}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ approved })
+  });
+export const cancelAgentRun = (id: string) =>
+  requestJson<{ run: AgentRun }>(`/api/agent/runs/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST'
+  });
+export const deleteAgentRun = (id: string) =>
+  requestJson<{ deleted: boolean }>(`/api/agent/runs/${encodeURIComponent(id)}`, {
+    method: 'DELETE'
+  });
+
+export const listSkills = () => requestJson<{ skills: SkillMetadata[] }>('/api/skills');
+export const getSkill = (name: string) =>
+  requestJson<{ skill: SkillDetail }>(`/api/skills/${encodeURIComponent(name)}`);
+export const saveSkill = (name: string, description: string, body: string) =>
+  requestJson<{ skill: SkillMetadata; created: boolean }>(
+    `/api/skills/${encodeURIComponent(name)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ description, body })
+    }
+  );
+export const deleteSkill = (name: string) =>
+  requestJson<{ archived: boolean; archivePath?: string }>(
+    `/api/skills/${encodeURIComponent(name)}`,
+    { method: 'DELETE' }
+  );
+
+export const listAutomations = () =>
+  requestJson<{ automations: Automation[] }>('/api/automations');
+export const createAutomation = (payload: {
+  name: string;
+  prompt: string;
+  schedule: AutomationSchedule;
+  enabled?: boolean;
+}) =>
+  requestJson<{ automation: Automation }>('/api/automations', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+export const updateAutomation = (
+  id: string,
+  patch: Partial<{ name: string; prompt: string; schedule: AutomationSchedule; enabled: boolean }>
+) =>
+  requestJson<{ automation: Automation }>(`/api/automations/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(patch)
+  });
+export const deleteAutomation = (id: string) =>
+  requestJson<{ deleted: boolean }>(`/api/automations/${encodeURIComponent(id)}`, {
+    method: 'DELETE'
+  });
+export const runAutomationNow = (id: string) =>
+  requestJson<{ run: AgentRun }>(`/api/automations/${encodeURIComponent(id)}/run`, {
+    method: 'POST'
+  });

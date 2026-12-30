@@ -82,8 +82,31 @@ import {
   formatTextToolPromptSection,
   getActiveTools,
   runTextChatWithTools,
-  toOpenAiTools
+  toOpenAiTools,
+  type UnifiedTool
 } from './tools.js';
+import {
+  AgentRunner,
+  buildAgentSystemPrompt as composeAgentSystemPrompt,
+  deleteAgentRun,
+  getAgentRun,
+  listAgentRuns,
+  recoverInterruptedAgentRuns
+} from './agent.js';
+import {
+  AutomationScheduler,
+  createAutomation,
+  deleteAutomation,
+  loadAutomations,
+  updateAutomation,
+  type AutomationPatch
+} from './automations.js';
+import {
+  archiveSkill,
+  listSkills,
+  loadSkillByName,
+  saveSkill
+} from './skills.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -107,6 +130,59 @@ const omniBridge = new OmniBridgeManager({
     await setMcpToolConfirmOverride(serverId, toolName, requireConfirm);
   }
 });
+
+const AGENT_MAX_STEPS = 8;
+
+async function buildAgentPromptForTools(tools: UnifiedTool[]): Promise<string> {
+  const [settings, mcpConfig, due] = await Promise.all([
+    loadSettings(),
+    loadMcpConfig(),
+    listDueReminders().catch(() => ({ due: [] }))
+  ]);
+  const dueLabels = due.due.map((r) => `${r.task} (due ${r.dueLabel})`);
+  const routing = formatMcpRoutingSection(tools, mcpManager.getStatuses(mcpConfig));
+  const base = await buildOmniSystemPrompt({
+    mcpSection: routing || undefined,
+    dueReminders: dueLabels,
+    modality: 'text',
+    fcEnabled: false,
+    language: settings.omniLanguage
+  });
+  return composeAgentSystemPrompt(base, tools, { maxSteps: AGENT_MAX_STEPS, toolCount: tools.length });
+}
+
+async function buildAgentAnswerPrompt(): Promise<string> {
+  const [settings, due] = await Promise.all([
+    loadSettings(),
+    listDueReminders().catch(() => ({ due: [] }))
+  ]);
+  const dueLabels = due.due.map((r) => `${r.task} (due ${r.dueLabel})`);
+  return buildOmniSystemPrompt({
+    dueReminders: dueLabels,
+    modality: 'text',
+    fcEnabled: false,
+    language: settings.omniLanguage
+  });
+}
+
+const agentRunner = new AgentRunner({
+  runTextTurn: (messages, options) =>
+    omniBridge.runTextTurn(messages, {
+      systemPrompt: options.systemPrompt,
+      timeoutMs: options.timeoutMs,
+      signal: options.signal
+    }),
+  buildTools: async (context) => {
+    const mcpConfig = await loadMcpConfig();
+    return getActiveTools(mcpManager, mcpConfig, context);
+  },
+  buildSystemPrompt: (tools) => buildAgentPromptForTools(tools),
+  buildAnswerSystemPrompt: () => buildAgentAnswerPrompt(),
+  maxSteps: AGENT_MAX_STEPS,
+  timeoutMs: 60_000
+});
+
+let automationScheduler: AutomationScheduler | null = null;
 
 const app = express();
 
@@ -677,6 +753,248 @@ app.post('/api/mcp/servers/:id/toggle', async (req, res) => {
   }
 });
 
+// ── Agent Runs (Hermes-style goal loop with tools & approvals) ─────────────
+
+app.get('/api/agent/runs', async (req, res) => {
+  try {
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 30;
+    const runs = await listAgentRuns(limit);
+    res.json({ runs });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/agent/runs', async (req, res) => {
+  const body = (req.body ?? {}) as { goal?: unknown; title?: unknown };
+  const goal = typeof body.goal === 'string' ? body.goal : '';
+  const title = typeof body.title === 'string' ? body.title : undefined;
+  if (!goal.trim()) {
+    res.status(400).json({ error: '"goal" is required.' });
+    return;
+  }
+  try {
+    const run = await agentRunner.enqueuePrompt({ goal, title, source: 'ui' });
+    res.status(202).json({ run });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/agent/runs/:id', async (req, res) => {
+  try {
+    const run = await getAgentRun(req.params.id);
+    if (!run) {
+      res.status(404).json({ error: 'Agent run not found.' });
+      return;
+    }
+    res.json({ run });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/agent/runs/:id/approve', async (req, res) => {
+  const body = (req.body ?? {}) as { approved?: unknown };
+  if (typeof body.approved !== 'boolean') {
+    res.status(400).json({ error: '"approved" boolean is required.' });
+    return;
+  }
+  try {
+    const run = await agentRunner.resolveApproval(req.params.id, body.approved);
+    if (!run) {
+      res.status(404).json({ error: 'Agent run not found.' });
+      return;
+    }
+    res.json({ run });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(message.includes('not waiting for approval') ? 409 : 400).json({ error: message });
+  }
+});
+
+app.post('/api/agent/runs/:id/cancel', async (req, res) => {
+  try {
+    const run = await agentRunner.cancelRun(req.params.id);
+    if (!run) {
+      res.status(404).json({ error: 'Agent run not found.' });
+      return;
+    }
+    res.json({ run });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/agent/runs/:id', async (req, res) => {
+  try {
+    const run = await getAgentRun(req.params.id);
+    if (!run) {
+      res.status(404).json({ error: 'Agent run not found.' });
+      return;
+    }
+    if (run.status === 'queued' || run.status === 'running' || run.status === 'awaiting_approval') {
+      res.status(409).json({ error: 'Cancel the run before deleting it.' });
+      return;
+    }
+    const deleted = await deleteAgentRun(run.id);
+    res.json({ deleted });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// ── Skills (local Markdown skill CRUD) ────────────────────────────────────
+
+app.get('/api/skills', async (_req, res) => {
+  try {
+    res.json({ skills: await listSkills() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/skills/:name', async (req, res) => {
+  try {
+    const skill = await loadSkillByName(req.params.name);
+    if (!skill) {
+      res.status(404).json({ error: 'Skill not found.' });
+      return;
+    }
+    res.json({
+      skill: {
+        name: skill.name,
+        description: skill.description,
+        body: skill.body,
+        filePath: `skills/${skill.name}/SKILL.md`
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.put('/api/skills/:name', async (req, res) => {
+  const body = (req.body ?? {}) as { description?: unknown; body?: unknown };
+  if (typeof body.description !== 'string' || typeof body.body !== 'string') {
+    res.status(400).json({ error: 'Both "description" and "body" strings are required.' });
+    return;
+  }
+  try {
+    const saved = await saveSkill({
+      name: req.params.name,
+      description: body.description,
+      body: body.body
+    });
+    res.json({ skill: saved.skill, created: saved.created });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/skills/:name', async (req, res) => {
+  try {
+    const result = await archiveSkill(req.params.name);
+    if (!result.archived) {
+      res.status(404).json({ error: 'Skill not found.' });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// ── Automations (scheduled autonomous agent runs) ─────────────────────────
+
+app.get('/api/automations', async (_req, res) => {
+  try {
+    res.json({ automations: await loadAutomations() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/automations', async (req, res) => {
+  const body = (req.body ?? {}) as {
+    name?: unknown;
+    prompt?: unknown;
+    schedule?: unknown;
+    enabled?: unknown;
+  };
+  try {
+    const automation = await createAutomation({
+      name: typeof body.name === 'string' ? body.name : '',
+      prompt: typeof body.prompt === 'string' ? body.prompt : '',
+      schedule: body.schedule as Parameters<typeof createAutomation>[0]['schedule'],
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined
+    });
+    res.status(201).json({ automation });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.put('/api/automations/:id', async (req, res) => {
+  const body = (req.body ?? {}) as {
+    name?: unknown;
+    prompt?: unknown;
+    schedule?: unknown;
+    enabled?: unknown;
+  };
+  const patch: AutomationPatch = {};
+  if (typeof body.name === 'string') patch.name = body.name;
+  if (typeof body.prompt === 'string') patch.prompt = body.prompt;
+  if (typeof body.enabled === 'boolean') patch.enabled = body.enabled;
+  if (body.schedule !== undefined) {
+    patch.schedule = body.schedule as AutomationPatch['schedule'];
+  }
+  try {
+    const automation = await updateAutomation(req.params.id, patch);
+    if (!automation) {
+      res.status(404).json({ error: 'Automation not found.' });
+      return;
+    }
+    res.json({ automation });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/automations/:id', async (req, res) => {
+  try {
+    const deleted = await deleteAutomation(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Automation not found.' });
+      return;
+    }
+    res.json({ deleted });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/automations/:id/run', async (req, res) => {
+  try {
+    const automations = await loadAutomations();
+    const automation = automations.find((item) => item.id === req.params.id);
+    if (!automation) {
+      res.status(404).json({ error: 'Automation not found.' });
+      return;
+    }
+    const run = await agentRunner.enqueuePrompt({
+      goal: automation.prompt,
+      title: automation.name,
+      source: 'automation',
+      automationId: automation.id
+    });
+    res.status(202).json({ run });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 // ── Typed text chat via turn_based WS mode ─────────────────────────────────
 
 app.post('/api/chat/text', async (req, res) => {
@@ -914,8 +1232,46 @@ if (fs.existsSync(WEB_DIST_DIR)) {
 async function main(): Promise<void> {
   await ensureDataDir();
   await cleanupStaleLlamaServer();
+  const recoveredRuns = await recoverInterruptedAgentRuns();
+  if (recoveredRuns > 0) {
+    console.log(`[my-marimo] Marked ${recoveredRuns} interrupted agent run(s) as failed`);
+  }
   const [settings, mcpConfig] = await Promise.all([loadSettings(), loadMcpConfig()]);
   void mcpManager.sync(mcpConfig);
+
+  automationScheduler = new AutomationScheduler({
+    tickMs: 30_000,
+    runAutomation: async (automation) => {
+      const run = await agentRunner.enqueuePrompt({
+        goal: automation.prompt,
+        title: automation.name,
+        source: 'automation',
+        automationId: automation.id
+      });
+      const finished = await agentRunner.waitForRun(run.id, 180_000);
+      if (!finished) {
+        return { error: 'Automation run timed out or disappeared.', runId: run.id };
+      }
+      if (finished.status === 'awaiting_approval') {
+        await agentRunner.cancelRun(finished.id);
+        return {
+          error: 'Automation stopped: it requested tool approval, which automations cannot grant.',
+          runId: run.id
+        };
+      }
+      if (finished.status === 'failed') {
+        return { error: finished.error ?? 'Agent run failed.', runId: run.id };
+      }
+      if (finished.status === 'cancelled') {
+        return { error: finished.error ?? 'Agent run was cancelled.', runId: run.id };
+      }
+      return { result: finished.result ?? 'Completed.', runId: run.id };
+    },
+    onError: (err) => {
+      console.warn(`[my-marimo] Automation error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+  automationScheduler.start();
 
   const server = http.createServer(app);
   server.on('upgrade', (req, socket, head) => {
@@ -942,6 +1298,8 @@ async function main(): Promise<void> {
   }
 
   const shutdown = async () => {
+    automationScheduler?.stop();
+    automationScheduler = null;
     await omniBridge.forceCloseActive('server_shutdown');
     await runtimeManager.stop();
     await stopLanServer();
