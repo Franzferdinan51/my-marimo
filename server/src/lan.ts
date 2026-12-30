@@ -28,6 +28,11 @@ export function isLanAdminRoute(method: string, pathname: string): boolean {
   if (LAN_ADMIN_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
     return true;
   }
+  if (normalized === '/api/plugins' || normalized.startsWith('/api/plugins/')) {
+    // Reading the plugin list is fine from a paired phone; changing the
+    // active backend is a host-only action, like the runtime settings.
+    return method.toUpperCase() !== 'GET';
+  }
   if (normalized === '/api/mcp' || normalized.startsWith('/api/mcp/')) {
     const upper = method.toUpperCase();
     if (upper === 'GET' && normalized === '/api/mcp') return false;

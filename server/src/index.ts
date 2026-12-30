@@ -18,6 +18,7 @@ import {
   loadMcpConfig,
   loadSettings,
   saveMcpConfig,
+  savePluginsConfig,
   saveSettings,
   setMcpServerEnabled,
   setMcpToolConfirmOverride,
@@ -56,6 +57,11 @@ import {
   checkOmniBackendStatus
 } from './omni-bridge.js';
 import { isAllowedOrigin } from './origin.js';
+import {
+  collectPluginTools,
+  getPluginRegistry,
+  initPluginRegistry
+} from './plugins/index.js';
 import { resolveSafePhotoPath } from './photos.js';
 import {
   applyReflectionSelections,
@@ -94,6 +100,7 @@ const PORT = Number(process.env.PORT || 3456);
 
 const mcpManager = new McpManager();
 const runtimeManager = new LlamaOmniManager();
+const pluginRegistry = getPluginRegistry({ managedRuntime: runtimeManager });
 const lanAuth = new LanAuthManager();
 let lanServer: https.Server | null = null;
 let activeLanPort: number | null = null;
@@ -102,6 +109,7 @@ const omniBridge = new OmniBridgeManager({
   loadSettings,
   loadMcpConfig,
   mcpManager,
+  pluginRegistry,
   getManagedEngineUrl: () => runtimeManager.getManagedUrl(),
   setToolConfirmOverride: async (serverId, toolName, requireConfirm) => {
     await setMcpToolConfirmOverride(serverId, toolName, requireConfirm);
@@ -169,7 +177,12 @@ app.use(async (req, res, next) => {
 
 app.get('/api/health', async (_req, res) => {
   const [mcpConfig, settings] = await Promise.all([loadMcpConfig(), loadSettings()]);
-  const activeTools = settings.omniFcEnabled ? getActiveTools(mcpManager, mcpConfig) : [];
+  const pluginTools = settings.omniFcEnabled
+    ? await collectPluginTools(pluginRegistry, settings, runtimeManager.getManagedUrl())
+    : [];
+  const activeTools = settings.omniFcEnabled
+    ? getActiveTools(mcpManager, mcpConfig, undefined, pluginTools)
+    : [];
   const corePromptTokens = await estimateCorePromptTokens();
   const toolsChars =
     activeTools.length > 0 ? JSON.stringify(toOpenAiTools(activeTools)).length : 0;
@@ -207,6 +220,35 @@ app.get('/api/omni/status', async (_req, res) => {
 app.post('/api/omni/session/force-close', async (_req, res) => {
   const closed = await omniBridge.forceCloseActive('force_closed_by_user');
   res.json({ ok: true, closed });
+});
+
+// ── Plugins ────────────────────────────────────────────────────────────────
+
+app.get('/api/plugins', (_req, res) => {
+  res.json({
+    plugins: pluginRegistry.describe(),
+    activeBackend: pluginRegistry.getState().activeBackend
+  });
+});
+
+app.post('/api/plugins/active-backend', async (req, res) => {
+  const body = (req.body ?? {}) as { id?: unknown };
+  const id = typeof body.id === 'string' ? body.id : '';
+  const plugin = pluginRegistry.get(id);
+  if (!plugin || plugin.kind !== 'backend') {
+    res.status(404).json({ error: 'Backend plugin not found.' });
+    return;
+  }
+  if (!pluginRegistry.isEnabled(id)) {
+    res.status(400).json({ error: `Backend plugin "${id}" is disabled.` });
+    return;
+  }
+  const saved = await savePluginsConfig({ activeBackend: id });
+  pluginRegistry.setState(saved);
+  res.json({
+    plugins: pluginRegistry.describe(),
+    activeBackend: saved.activeBackend
+  });
 });
 
 // ── Managed llama-omni-server runtime & model pack routes ──────────────────
@@ -476,6 +518,7 @@ app.put('/api/settings', async (req, res) => {
       delete incoming.omniModelDir;
       delete incoming.omniEngineUrl;
       delete incoming.omniGatewayUrl;
+      delete incoming.plugins;
     }
     const saved = await saveSettings(incoming);
     res.json(toPublicSettings(saved));
@@ -696,7 +739,12 @@ app.post('/api/chat/text', async (req, res) => {
       loadMcpConfig(),
       listDueReminders().catch(() => ({ due: [] }))
     ]);
-    const activeTools = settings.omniFcEnabled ? getActiveTools(mcpManager, mcpConfig) : [];
+    const pluginTools = settings.omniFcEnabled
+      ? await collectPluginTools(pluginRegistry, settings, runtimeManager.getManagedUrl())
+      : [];
+    const activeTools = settings.omniFcEnabled
+      ? getActiveTools(mcpManager, mcpConfig, undefined, pluginTools)
+      : [];
     const mcpSection = settings.omniFcEnabled
       ? [
           formatMcpRoutingSection(activeTools, mcpManager.getStatuses(mcpConfig)),
@@ -916,6 +964,7 @@ async function main(): Promise<void> {
   await cleanupStaleLlamaServer();
   const [settings, mcpConfig] = await Promise.all([loadSettings(), loadMcpConfig()]);
   void mcpManager.sync(mcpConfig);
+  await initPluginRegistry(pluginRegistry);
 
   const server = http.createServer(app);
   server.on('upgrade', (req, socket, head) => {
