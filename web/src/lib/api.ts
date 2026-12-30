@@ -530,6 +530,7 @@ export interface SkillDetail {
   name: string;
   description: string;
   body: string;
+  dirName?: string;
   filePath: string;
 }
 

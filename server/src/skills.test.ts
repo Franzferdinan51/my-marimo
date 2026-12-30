@@ -91,6 +91,27 @@ describe('skill authoring', () => {
     );
   });
 
+  it('archives a hand-authored skill whose dirName differs from its display name', async () => {
+    const dir = path.join(tmpDir, 'skills/legacy_skill');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, 'SKILL.md'),
+      '---\nname: Legacy Name\ndescription: Legacy desc\n---\n\nLegacy body.\n',
+      'utf8'
+    );
+    const listed = await listSkills();
+    const entry = listed.find((skill) => skill.dirName === 'legacy_skill');
+    assert.ok(entry);
+    assert.equal(entry?.name, 'Legacy Name');
+    assert.equal(entry?.filePath, 'skills/legacy_skill/SKILL.md');
+    const loaded = await loadSkillByName('legacy_skill');
+    assert.equal(loaded?.name, 'Legacy Name');
+    const archived = await archiveSkill('legacy_skill');
+    assert.equal(archived.archived, true);
+    assert.match(archived.archivePath ?? '', /^skills\/\.archive\/legacy_skill-/);
+    assert.equal(await loadSkillByName('legacy_skill'), null);
+  });
+
   it('formats installed skills into a prompt catalog', async () => {
     await saveSkill({ name: 'catalog-test', description: 'Catalog entry', body: 'Steps.' });
     const catalog = formatSkillCatalog(await listSkills());

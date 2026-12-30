@@ -98,6 +98,7 @@ import {
   createAutomation,
   deleteAutomation,
   loadAutomations,
+  recoverStaleAutomationRuns,
   updateAutomation,
   type AutomationPatch
 } from './automations.js';
@@ -867,7 +868,8 @@ app.get('/api/skills/:name', async (req, res) => {
         name: skill.name,
         description: skill.description,
         body: skill.body,
-        filePath: `skills/${skill.name}/SKILL.md`
+        dirName: req.params.name,
+        filePath: `skills/${req.params.name}/SKILL.md`
       }
     });
   } catch (err) {
@@ -1236,6 +1238,10 @@ async function main(): Promise<void> {
   if (recoveredRuns > 0) {
     console.log(`[my-marimo] Marked ${recoveredRuns} interrupted agent run(s) as failed`);
   }
+  const recoveredAutomations = await recoverStaleAutomationRuns();
+  if (recoveredAutomations > 0) {
+    console.log(`[my-marimo] Marked ${recoveredAutomations} interrupted automation run(s) as errors`);
+  }
   const [settings, mcpConfig] = await Promise.all([loadSettings(), loadMcpConfig()]);
   void mcpManager.sync(mcpConfig);
 
@@ -1264,6 +1270,13 @@ async function main(): Promise<void> {
       }
       if (finished.status === 'cancelled') {
         return { error: finished.error ?? 'Agent run was cancelled.', runId: run.id };
+      }
+      if (finished.status !== 'done') {
+        await agentRunner.cancelRun(finished.id);
+        return {
+          error: `Automation run did not finish within 180 seconds (status: ${finished.status}); it was cancelled.`,
+          runId: run.id
+        };
       }
       return { result: finished.result ?? 'Completed.', runId: run.id };
     },

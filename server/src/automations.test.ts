@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, describe, it } from 'node:test';
+import { after, beforeEach, describe, it } from 'node:test';
 
 const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'marimo-auto-test-'));
 process.env.MARIMO_DATA_DIR = tmpDir;
@@ -13,6 +13,7 @@ const {
   createAutomation,
   deleteAutomation,
   loadAutomations,
+  recoverStaleAutomationRuns,
   saveAutomations,
   scheduleFromToolArgs,
   updateAutomation,
@@ -21,6 +22,10 @@ const {
 
 after(async () => {
   await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+beforeEach(async () => {
+  await fs.rm(path.join(tmpDir, 'automations.json'), { force: true });
 });
 
 describe('automation schedules', () => {
@@ -91,6 +96,58 @@ describe('automation CRUD and scheduler', () => {
     assert.equal(await deleteAutomation(auto.id), true);
     assert.equal(await deleteAutomation(auto.id), false);
     assert.deepEqual(await loadAutomations(), []);
+  });
+
+  it('serializes concurrent mutations without losing updates', async () => {
+    const now = new Date('2026-03-10T08:00:00');
+    const first = await createAutomation(
+      {
+        name: 'First',
+        prompt: 'First prompt.',
+        schedule: { kind: 'interval', minutes: 10 }
+      },
+      now
+    );
+    await Promise.all([
+      updateAutomation(first.id, { enabled: false }, now),
+      createAutomation(
+        {
+          name: 'Second',
+          prompt: 'Second prompt.',
+          schedule: { kind: 'daily', time: '10:00' }
+        },
+        now
+      ),
+      updateAutomation(first.id, { name: 'First renamed' }, now)
+    ]);
+    const automations = await loadAutomations();
+    assert.equal(automations.length, 2);
+    const firstAfter = automations.find((item) => item.id === first.id);
+    assert.equal(firstAfter?.name, 'First renamed');
+    assert.equal(firstAfter?.enabled, false);
+    assert.ok(automations.some((item) => item.name === 'Second'));
+  });
+
+  it('recovers stale running status after a restart', async () => {
+    const now = new Date('2026-03-10T08:00:00');
+    const auto = await createAutomation(
+      {
+        name: 'Stale',
+        prompt: 'Interrupted.',
+        schedule: { kind: 'interval', minutes: 5 }
+      },
+      now
+    );
+    const automations = await loadAutomations();
+    const entry = automations.find((item) => item.id === auto.id);
+    assert.ok(entry);
+    entry.lastStatus = 'running';
+    await saveAutomations(automations);
+    assert.equal(await recoverStaleAutomationRuns(), 1);
+    const afterRecover = (await loadAutomations()).find((item) => item.id === auto.id);
+    assert.equal(afterRecover?.lastStatus, 'error');
+    assert.match(afterRecover?.lastError ?? '', /restarted/i);
+    assert.equal(await recoverStaleAutomationRuns(), 0);
   });
 
   it('fires a due automation once, advances nextRunAt, and records the result', async () => {

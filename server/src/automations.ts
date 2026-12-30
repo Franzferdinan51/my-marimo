@@ -35,7 +35,16 @@ const MAX_NAME_CHARS = 120;
 const MAX_PROMPT_CHARS = 8_000;
 const MAX_RESULT_CHARS = 2_000;
 
-let writeChain: Promise<void> = Promise.resolve();
+let mutationChain: Promise<void> = Promise.resolve();
+
+function withAutomationsLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = mutationChain.then(task, task);
+  mutationChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
 
 function normalizeTimeOfDay(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -174,15 +183,18 @@ export async function loadAutomations(): Promise<Automation[]> {
   }
 }
 
-export async function saveAutomations(automations: Automation[]): Promise<void> {
-  const task = async () => {
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    const tmp = path.join(DATA_DIR, `.automations.${process.pid}.${Date.now()}.tmp`);
-    await fs.writeFile(tmp, `${JSON.stringify(automations, null, 2)}\n`, 'utf8');
-    await fs.rename(tmp, AUTOMATIONS_PATH);
-  };
-  writeChain = writeChain.then(task, task);
-  await writeChain;
+async function writeAutomationsFile(automations: Automation[]): Promise<void> {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const tmp = path.join(
+    DATA_DIR,
+    `.automations.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
+  );
+  await fs.writeFile(tmp, `${JSON.stringify(automations, null, 2)}\n`, 'utf8');
+  await fs.rename(tmp, AUTOMATIONS_PATH);
+}
+
+export function saveAutomations(automations: Automation[]): Promise<void> {
+  return withAutomationsLock(() => writeAutomationsFile(automations));
 }
 
 function newAutomationId(): string {
@@ -212,10 +224,12 @@ export async function createAutomation(
     updatedAt: timestamp,
     nextRunAt: computeNextRun(schedule, now)
   };
-  const automations = await loadAutomations();
-  automations.push(automation);
-  await saveAutomations(automations);
-  return automation;
+  return withAutomationsLock(async () => {
+    const automations = await loadAutomations();
+    automations.push(automation);
+    await writeAutomationsFile(automations);
+    return automation;
+  });
 }
 
 export interface AutomationPatch {
@@ -225,56 +239,60 @@ export interface AutomationPatch {
   enabled?: boolean;
 }
 
-export async function updateAutomation(
+export function updateAutomation(
   id: string,
   patch: AutomationPatch,
   now: Date = new Date()
 ): Promise<Automation | null> {
-  const automations = await loadAutomations();
-  const index = automations.findIndex((item) => item.id === id);
-  if (index === -1) return null;
-  const current = automations[index];
-  let name = current.name;
-  if (patch.name !== undefined) {
-    name = patch.name.trim().slice(0, MAX_NAME_CHARS);
-    if (!name) throw new Error('Automation name is required.');
-  }
-  let prompt = current.prompt;
-  if (patch.prompt !== undefined) {
-    prompt = patch.prompt.trim();
-    if (!prompt) throw new Error('Automation prompt is required.');
-    if (prompt.length > MAX_PROMPT_CHARS) {
-      throw new Error(`Automation prompt must be ${MAX_PROMPT_CHARS} characters or fewer.`);
+  return withAutomationsLock(async () => {
+    const automations = await loadAutomations();
+    const index = automations.findIndex((item) => item.id === id);
+    if (index === -1) return null;
+    const current = automations[index];
+    let name = current.name;
+    if (patch.name !== undefined) {
+      name = patch.name.trim().slice(0, MAX_NAME_CHARS);
+      if (!name) throw new Error('Automation name is required.');
     }
-  }
-  const schedule =
-    patch.schedule !== undefined ? validateSchedule(patch.schedule, now) : current.schedule;
-  const enabled = patch.enabled !== undefined ? patch.enabled : current.enabled;
-  const scheduleChanged = patch.schedule !== undefined;
-  const nextRunAt =
-    scheduleChanged || (!current.enabled && enabled) || !current.nextRunAt
-      ? computeNextRun(schedule, now)
-      : current.nextRunAt;
-  const updated: Automation = {
-    ...current,
-    name,
-    prompt,
-    schedule,
-    enabled,
-    nextRunAt,
-    updatedAt: now.toISOString()
-  };
-  automations[index] = updated;
-  await saveAutomations(automations);
-  return updated;
+    let prompt = current.prompt;
+    if (patch.prompt !== undefined) {
+      prompt = patch.prompt.trim();
+      if (!prompt) throw new Error('Automation prompt is required.');
+      if (prompt.length > MAX_PROMPT_CHARS) {
+        throw new Error(`Automation prompt must be ${MAX_PROMPT_CHARS} characters or fewer.`);
+      }
+    }
+    const schedule =
+      patch.schedule !== undefined ? validateSchedule(patch.schedule, now) : current.schedule;
+    const enabled = patch.enabled !== undefined ? patch.enabled : current.enabled;
+    const scheduleChanged = patch.schedule !== undefined;
+    const nextRunAt =
+      scheduleChanged || (!current.enabled && enabled) || !current.nextRunAt
+        ? computeNextRun(schedule, now)
+        : current.nextRunAt;
+    const updated: Automation = {
+      ...current,
+      name,
+      prompt,
+      schedule,
+      enabled,
+      nextRunAt,
+      updatedAt: now.toISOString()
+    };
+    automations[index] = updated;
+    await writeAutomationsFile(automations);
+    return updated;
+  });
 }
 
-export async function deleteAutomation(id: string): Promise<boolean> {
-  const automations = await loadAutomations();
-  const next = automations.filter((item) => item.id !== id);
-  if (next.length === automations.length) return false;
-  await saveAutomations(next);
-  return true;
+export function deleteAutomation(id: string): Promise<boolean> {
+  return withAutomationsLock(async () => {
+    const automations = await loadAutomations();
+    const next = automations.filter((item) => item.id !== id);
+    if (next.length === automations.length) return false;
+    await writeAutomationsFile(next);
+    return true;
+  });
 }
 
 export interface AutomationRunRecord {
@@ -284,51 +302,72 @@ export interface AutomationRunRecord {
   lastRunAt?: string;
 }
 
-async function recordAutomationRun(id: string, record: AutomationRunRecord): Promise<void> {
-  const automations = await loadAutomations();
-  const index = automations.findIndex((item) => item.id === id);
-  if (index === -1) return;
-  const current = automations[index];
-  automations[index] = {
-    ...current,
-    ...(record.lastStatus ? { lastStatus: record.lastStatus } : {}),
-    ...(record.lastResult !== undefined
-      ? { lastResult: record.lastResult.slice(0, MAX_RESULT_CHARS) }
-      : {}),
-    ...(record.lastError !== undefined
-      ? { lastError: record.lastError.slice(0, MAX_RESULT_CHARS) }
-      : {}),
-    ...(record.lastRunAt ? { lastRunAt: record.lastRunAt } : {}),
-    updatedAt: new Date().toISOString()
-  };
-  await saveAutomations(automations);
+function recordAutomationRun(id: string, record: AutomationRunRecord): Promise<void> {
+  return withAutomationsLock(async () => {
+    const automations = await loadAutomations();
+    const index = automations.findIndex((item) => item.id === id);
+    if (index === -1) return;
+    const current = automations[index];
+    automations[index] = {
+      ...current,
+      ...(record.lastStatus ? { lastStatus: record.lastStatus } : {}),
+      ...(record.lastResult !== undefined
+        ? { lastResult: record.lastResult.slice(0, MAX_RESULT_CHARS) }
+        : {}),
+      ...(record.lastError !== undefined
+        ? { lastError: record.lastError.slice(0, MAX_RESULT_CHARS) }
+        : {}),
+      ...(record.lastRunAt ? { lastRunAt: record.lastRunAt } : {}),
+      updatedAt: new Date().toISOString()
+    };
+    await writeAutomationsFile(automations);
+  });
+}
+
+/** Mark runs left in "running" by a previous server process as errors instead of stale forever. */
+export function recoverStaleAutomationRuns(): Promise<number> {
+  return withAutomationsLock(async () => {
+    const automations = await loadAutomations();
+    let changed = 0;
+    for (const automation of automations) {
+      if (automation.lastStatus !== 'running') continue;
+      automation.lastStatus = 'error';
+      automation.lastError = 'Server restarted while this automation run was in progress.';
+      automation.updatedAt = new Date().toISOString();
+      changed += 1;
+    }
+    if (changed > 0) await writeAutomationsFile(automations);
+    return changed;
+  });
 }
 
 /** Claim one due automation: advance nextRunAt BEFORE invoking the runner (at-most-once). */
-async function claimDueAutomation(id: string, now: Date): Promise<Automation | null> {
-  const automations = await loadAutomations();
-  const index = automations.findIndex((item) => item.id === id);
-  if (index === -1) return null;
-  const current = automations[index];
-  if (!current.enabled) return null;
-  const due = Date.parse(current.nextRunAt);
-  if (!Number.isFinite(due) || due > now.getTime()) return null;
-  const nextRunAt =
-    current.schedule.kind === 'once'
-      ? current.nextRunAt
-      : computeNextRun(current.schedule, now);
-  const claimed: Automation = {
-    ...current,
-    enabled: current.schedule.kind === 'once' ? false : current.enabled,
-    nextRunAt,
-    lastRunAt: now.toISOString(),
-    lastStatus: 'running',
-    lastError: undefined,
-    updatedAt: now.toISOString()
-  };
-  automations[index] = claimed;
-  await saveAutomations(automations);
-  return claimed;
+function claimDueAutomation(id: string, now: Date): Promise<Automation | null> {
+  return withAutomationsLock(async () => {
+    const automations = await loadAutomations();
+    const index = automations.findIndex((item) => item.id === id);
+    if (index === -1) return null;
+    const current = automations[index];
+    if (!current.enabled) return null;
+    const due = Date.parse(current.nextRunAt);
+    if (!Number.isFinite(due) || due > now.getTime()) return null;
+    const nextRunAt =
+      current.schedule.kind === 'once'
+        ? current.nextRunAt
+        : computeNextRun(current.schedule, now);
+    const claimed: Automation = {
+      ...current,
+      enabled: current.schedule.kind === 'once' ? false : current.enabled,
+      nextRunAt,
+      lastRunAt: now.toISOString(),
+      lastStatus: 'running',
+      lastError: undefined,
+      updatedAt: now.toISOString()
+    };
+    automations[index] = claimed;
+    await writeAutomationsFile(automations);
+    return claimed;
+  });
 }
 
 export interface AutomationRunResult {

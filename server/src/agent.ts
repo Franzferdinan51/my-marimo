@@ -183,7 +183,12 @@ export async function listAgentRuns(maxRuns = 30): Promise<AgentRun[]> {
     try {
       const raw = await fs.readFile(path.join(AGENT_RUNS_DIR, file), 'utf8');
       const parsed = JSON.parse(raw) as AgentRun;
-      if (parsed && typeof parsed.id === 'string' && Array.isArray(parsed.steps)) {
+      if (
+        parsed &&
+        typeof parsed.id === 'string' &&
+        Array.isArray(parsed.steps) &&
+        typeof parsed.updatedAt === 'string'
+      ) {
         runs.push(parsed);
       }
     } catch {
@@ -562,9 +567,25 @@ export class AgentRunner {
   private queue: string[] = [];
   private activeRunId: string | null = null;
   private draining = false;
+  private runLocks = new Map<string, Promise<void>>();
 
   constructor(deps: AgentRunnerDeps) {
     this.deps = deps;
+  }
+
+  /** Serialize approval and cancel transitions for one run so concurrent requests cannot double-execute or clobber state. */
+  private withRunLock<T>(runId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.runLocks.get(runId) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    const tail: Promise<void> = run.then(
+      () => undefined,
+      () => undefined
+    );
+    this.runLocks.set(runId, tail);
+    void tail.finally(() => {
+      if (this.runLocks.get(runId) === tail) this.runLocks.delete(runId);
+    });
+    return run;
   }
 
   isActive(runId?: string): boolean {
@@ -630,6 +651,12 @@ export class AgentRunner {
       timeoutMs: this.deps.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
       autoApprove: this.deps.autoApprove ?? false,
       onProgress: async (updated) => {
+        const latest = await getAgentRun(updated.id).catch(() => null);
+        if (latest?.cancelRequested) updated.cancelRequested = true;
+        if (latest?.status === 'cancelled') {
+          updated.status = 'cancelled';
+          updated.cancelRequested = true;
+        }
         await saveAgentRun(updated);
       }
     };
@@ -659,34 +686,38 @@ export class AgentRunner {
     await saveAgentRun(outcome);
   }
 
-  async resolveApproval(runId: string, approved: boolean): Promise<AgentRun | null> {
-    const run = await getAgentRun(runId);
-    if (!run) return null;
-    if (run.status !== 'awaiting_approval' || !run.pendingApproval) {
-      throw new Error('This run is not waiting for approval.');
-    }
-    const options = await this.makeLoopOptions();
-    const resolved = await resolveAgentApproval(run, approved, options);
-    await saveAgentRun(resolved);
-    if (resolved.status === 'queued') {
-      this.enqueue(resolved.id);
-    }
-    return resolved;
+  resolveApproval(runId: string, approved: boolean): Promise<AgentRun | null> {
+    return this.withRunLock(runId, async () => {
+      const run = await getAgentRun(runId);
+      if (!run) return null;
+      if (run.status !== 'awaiting_approval' || !run.pendingApproval) {
+        throw new Error('This run is not waiting for approval.');
+      }
+      const options = await this.makeLoopOptions();
+      const resolved = await resolveAgentApproval(run, approved, options);
+      await saveAgentRun(resolved);
+      if (resolved.status === 'queued') {
+        this.enqueue(resolved.id);
+      }
+      return resolved;
+    });
   }
 
-  async cancelRun(runId: string): Promise<AgentRun | null> {
-    const run = await getAgentRun(runId);
-    if (!run) return null;
-    if (['done', 'failed', 'cancelled'].includes(run.status)) return run;
-    run.cancelRequested = true;
-    if (run.status === 'queued' || run.status === 'awaiting_approval') {
-      run.status = 'cancelled';
-      run.pendingApproval = undefined;
-    }
-    run.updatedAt = new Date().toISOString();
-    await saveAgentRun(run);
-    this.queue = this.queue.filter((id) => id !== runId);
-    return run;
+  cancelRun(runId: string): Promise<AgentRun | null> {
+    return this.withRunLock(runId, async () => {
+      const run = await getAgentRun(runId);
+      if (!run) return null;
+      if (['done', 'failed', 'cancelled'].includes(run.status)) return run;
+      run.cancelRequested = true;
+      if (run.status === 'queued' || run.status === 'awaiting_approval') {
+        run.status = 'cancelled';
+        run.pendingApproval = undefined;
+      }
+      run.updatedAt = new Date().toISOString();
+      await saveAgentRun(run);
+      this.queue = this.queue.filter((id) => id !== runId);
+      return run;
+    });
   }
 
   async waitForRun(runId: string, timeoutMs = 180_000): Promise<AgentRun | null> {

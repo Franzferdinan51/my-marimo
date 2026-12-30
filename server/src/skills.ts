@@ -324,13 +324,19 @@ export async function saveSkill(input: SaveSkillInput): Promise<SaveSkillResult>
 
 /** Archive a skill (never hard-deletes) so it is recoverable from data/skills/.archive/. */
 export async function archiveSkill(name: string): Promise<{ archived: boolean; archivePath?: string }> {
-  const slug = normalizeSkillSlug(name);
-  if (!slug) return { archived: false };
-  const contained = await resolveContainedSkillPath(slug);
-  if (!contained) return { archived: false };
+  let targetDir = isSafeSkillSegment(name) ? name.trim() : normalizeSkillSlug(name);
+  let contained = targetDir ? await resolveContainedSkillPath(targetDir) : null;
+  if (!contained) {
+    const slug = normalizeSkillSlug(name);
+    if (slug && slug !== targetDir) {
+      targetDir = slug;
+      contained = await resolveContainedSkillPath(slug);
+    }
+  }
+  if (!contained || !targetDir) return { archived: false };
   const skillDir = path.dirname(contained);
   const archiveRoot = path.join(SKILLS_DIR, '.archive');
-  const archiveDir = path.join(archiveRoot, `${slug}-${Date.now()}`);
+  const archiveDir = path.join(archiveRoot, `${targetDir}-${Date.now()}`);
   await fs.mkdir(archiveRoot, { recursive: true });
   await fs.rename(skillDir, archiveDir);
   return { archived: true, archivePath: `skills/.archive/${path.basename(archiveDir)}` };

@@ -238,7 +238,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
     try {
       const { skill: detail } = await getSkill(skill.dirName);
       setSkillEditing(skill.dirName);
-      setSkillName(detail.name);
+      setSkillName(skill.dirName);
       setSkillDescription(detail.description);
       setSkillBody(detail.body);
     } catch (err) {
@@ -531,7 +531,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                               </button>
                             </>
                           )}
-                          {active && (
+                          {(active || run.status === 'awaiting_approval') && (
                             <button
                               type="button"
                               className="mini-action-btn"

@@ -258,4 +258,93 @@ describe('agent persistence and runner', () => {
     assert.equal(cancelled?.status, 'cancelled');
     assert.equal((await getAgentRun(created.id))?.status, 'cancelled');
   });
+
+  it('preserves a cancel requested while a tool is still running', async () => {
+    let releaseTool!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseTool = resolve;
+    });
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let turns = 0;
+    const slow = tool('slow', async () => {
+      markStarted();
+      await gate;
+      return 'slow done';
+    });
+    const runner = new AgentRunner({
+      runTextTurn: async () => {
+        turns += 1;
+        return turns === 1 ? call('slow') : 'Should not be reached';
+      },
+      buildTools: async () => [slow],
+      buildSystemPrompt: async () => 'SYS',
+      maxSteps: 4
+    });
+    const created = await runner.enqueuePrompt({ goal: 'Run a slow tool.' });
+    await started;
+    const cancelled = await runner.cancelRun(created.id);
+    assert.equal(cancelled?.cancelRequested, true);
+    releaseTool();
+    const finished = await runner.waitForRun(created.id, 5_000);
+    assert.equal(finished?.status, 'cancelled');
+    assert.equal((await getAgentRun(created.id))?.status, 'cancelled');
+    assert.equal(turns, 1);
+  });
+
+  it('serializes concurrent approvals so a guarded tool executes once', async () => {
+    let executed = 0;
+    let releaseTool!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseTool = resolve;
+    });
+    const danger = tool(
+      'danger',
+      async () => {
+        executed += 1;
+        await gate;
+        return 'danger done';
+      },
+      true
+    );
+    let turns = 0;
+    const runner = new AgentRunner({
+      runTextTurn: async () => (turns++ === 0 ? call('danger') : 'Finished after approval.'),
+      buildTools: async () => [danger],
+      buildSystemPrompt: async () => 'SYS',
+      maxSteps: 4
+    });
+    const created = await runner.enqueuePrompt({ goal: 'Approve race.' });
+    let run: AgentRun | null = null;
+    for (let i = 0; i < 50; i += 1) {
+      run = await getAgentRun(created.id);
+      if (run?.status === 'awaiting_approval') break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(run?.status, 'awaiting_approval');
+    const first = runner.resolveApproval(created.id, true);
+    const second = runner.resolveApproval(created.id, true);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    releaseTool();
+    const results = await Promise.allSettled([first, second]);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal(results.filter((r) => r.status === 'rejected').length, 1);
+    assert.equal(executed, 1);
+    const finished = await runner.waitForRun(created.id, 5_000);
+    assert.equal(finished?.status, 'done');
+    assert.equal(finished?.result, 'Finished after approval.');
+  });
+
+  it('ignores malformed run files when listing', async () => {
+    const { AGENT_RUNS_DIR } = await import('./config.js');
+    await fs.mkdir(AGENT_RUNS_DIR, { recursive: true });
+    const badPath = path.join(AGENT_RUNS_DIR, 'run_malformed.json');
+    await fs.writeFile(badPath, JSON.stringify({ id: 'run_malformed', steps: [] }), 'utf8');
+    const runs = await listAgentRuns();
+    assert.ok(Array.isArray(runs));
+    assert.ok(!runs.some((item) => item.id === 'run_malformed'));
+    await fs.unlink(badPath);
+  });
 });
