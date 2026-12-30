@@ -260,7 +260,13 @@ export function buildAgentSystemPrompt(
   return parts.join('\n');
 }
 
-const WORKSPACE_FILE_TOOLS = new Set(['write_file', 'edit_file', 'move_file', 'delete_file']);
+const WORKSPACE_FILE_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'move_file',
+  'delete_file',
+  'run_command'
+]);
 
 export interface AgentLoopOptions {
   tools: UnifiedTool[];
@@ -732,7 +738,7 @@ export class AgentRunner {
         if (scope === 'always') {
           if (WORKSPACE_FILE_TOOLS.has(run.pendingApproval.toolName)) {
             throw new Error(
-              'Always allow is not available for workspace file changes; choose Session or Once.'
+              'Always allow is not available for workspace file or shell tools; choose Session or Once.'
             );
           }
           await allowToolAlways(run.pendingApproval.toolName);

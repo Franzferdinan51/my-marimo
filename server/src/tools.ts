@@ -44,6 +44,8 @@ export interface BuiltinToolContext {
   runSubagent?: (input: { goal: string; context?: string }) => Promise<string>;
   /** Absolute Space/workspace root. When omitted, workspace tools are not exposed. */
   workspaceRoot?: string;
+  /** Expose the approval-gated run_command shell tool (only with a workspace). */
+  workspaceShellEnabled?: boolean;
 }
 
 export interface UnifiedTool {
@@ -592,7 +594,9 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
       }
     },
     ...getExtraBuiltinTools(runSubagent),
-    ...(context?.workspaceRoot ? getWorkspaceTools(context.workspaceRoot) : [])
+    ...(context?.workspaceRoot
+      ? getWorkspaceTools(context.workspaceRoot, { shellEnabled: context.workspaceShellEnabled })
+      : [])
   ];
 }
 

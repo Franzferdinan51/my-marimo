@@ -239,6 +239,18 @@ describe('workspace read/search/write tools', () => {
     assert.equal(serialized.includes('move me'), false);
   });
 
+  it('keeps run_command off until shellEnabled, then runs commands in the workspace root', async () => {
+    const withoutShell = workspace.getWorkspaceTools(workspaceDir);
+    assert.equal(withoutShell.some((entry) => entry.name === 'run_command'), false);
+    const withShell = workspace.getWorkspaceTools(workspaceDir, { shellEnabled: true });
+    const runCommand = withShell.find((entry) => entry.name === 'run_command');
+    assert.ok(runCommand);
+    assert.equal(await runCommand.needsApproval?.({ command: 'echo hi' }), true);
+    const result = await runCommand.execute({ command: 'node -p "1+1"', timeout_seconds: 20 });
+    assert.match(result, /^Exit code: 0/);
+    assert.match(result, /2/);
+  });
+
   it('reads workspace AGENTS.md instructions with confinement and truncation', async () => {
     const instructionsDir = path.join(tmpRoot, 'instructions-space');
     await fs.mkdir(instructionsDir, { recursive: true });

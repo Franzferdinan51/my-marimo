@@ -586,7 +586,8 @@ export class OmniBridgeManager {
       ? getActiveTools(this.deps.mcpManager, mcpConfig, {
           capturePhoto: (photoOpts) =>
             sessionHandle ? this.captureSessionPhoto(sessionHandle, photoOpts) : Promise.resolve(null),
-          workspaceRoot: configuredWorkspaceRoot(settings.workspaceRoot)
+          workspaceRoot: configuredWorkspaceRoot(settings.workspaceRoot),
+          workspaceShellEnabled: settings.agentShellEnabled
         })
       : [];
     const toolMap = new Map<string, UnifiedTool>(activeTools.map((t) => [t.name, t]));

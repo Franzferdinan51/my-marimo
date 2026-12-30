@@ -73,6 +73,8 @@ export interface AppSettings {
   agentMaxSteps: number;
   /** Optional Space/workspace folder for the confined file tools ("" = off). */
   workspaceRoot: string;
+  /** Allow the approval-gated run_command shell tool inside the workspace. */
+  agentShellEnabled: boolean;
   uiAccent: UiAccent;
   uiFontScale: UiFontScale;
   uiReducedMotion: boolean;
@@ -137,6 +139,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lanPort: DEFAULT_LAN_PORT,
   agentMaxSteps: 8,
   workspaceRoot: '',
+  agentShellEnabled: false,
   uiAccent: 'moss',
   uiFontScale: 'default',
   uiReducedMotion: false,
@@ -325,6 +328,10 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
       raw.workspaceRoot.length <= 1024
         ? raw.workspaceRoot.trim()
         : '',
+    agentShellEnabled:
+      typeof raw.agentShellEnabled === 'boolean'
+        ? raw.agentShellEnabled
+        : DEFAULT_SETTINGS.agentShellEnabled,
     uiAccent: sanitizeUiAccent(raw.uiAccent),
     uiFontScale: sanitizeUiFontScale(raw.uiFontScale),
     uiReducedMotion:

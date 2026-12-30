@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -473,7 +474,71 @@ function checkpointSuffix(id: string | null): string {
   return id ? `\n[checkpoint: ${id}]` : '';
 }
 
-export function getWorkspaceTools(root: string): UnifiedTool[] {
+export interface WorkspaceToolOptions {
+  /** Expose the approval-gated run_command tool (requires a configured workspace). */
+  shellEnabled?: boolean;
+}
+
+const MAX_SHELL_OUTPUT_CHARS = 24_000;
+
+function runShellCommand(root: string, command: string, timeoutSeconds: number): Promise<string> {
+  return new Promise((resolvePromise) => {
+    let output = '';
+    let truncated = false;
+    let settled = false;
+    const child = spawn(command, {
+      cwd: root,
+      shell: true,
+      windowsHide: true,
+      env: process.env
+    });
+    const append = (chunk: Buffer, stream: 'stdout' | 'stderr') => {
+      if (output.length >= MAX_SHELL_OUTPUT_CHARS) {
+        truncated = true;
+        return;
+      }
+      const remaining = MAX_SHELL_OUTPUT_CHARS - output.length;
+      const text = chunk.toString('utf8');
+      output += text.length > remaining ? `${text.slice(0, remaining)}\n[output truncated]` : text;
+      if (text.length > remaining) truncated = true;
+      void stream;
+    };
+    const finish = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const status =
+        code !== null ? `Exit code: ${code}` : `Terminated by signal: ${signal ?? 'unknown'}`;
+      resolvePromise(`${status}${truncated ? '\n[output truncated]' : ''}\n${output || '(no output)'}`);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      try {
+        if (process.platform === 'win32' && child.pid) {
+          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore'
+          });
+        } else {
+          child.kill('SIGKILL');
+        }
+      } catch {
+        child.kill();
+      }
+      output += `\n[command timed out after ${timeoutSeconds}s]`;
+      finish(null, 'SIGTERM');
+    }, timeoutSeconds * 1000);
+    child.stdout?.on('data', (chunk: Buffer) => append(chunk, 'stdout'));
+    child.stderr?.on('data', (chunk: Buffer) => append(chunk, 'stderr'));
+    child.on('error', (err) => {
+      output += `\n[spawn error: ${err.message}]`;
+      finish(null, null);
+    });
+    child.on('close', (code, signal) => finish(code, signal));
+  });
+}
+
+export function getWorkspaceTools(root: string, options: WorkspaceToolOptions = {}): UnifiedTool[] {
   const resolve = (candidate: string) => resolveInsideWorkspace(root, candidate);
   const resolveIfPossible = async (candidate: string): Promise<ResolvedWorkspacePath | null> => {
     try {
@@ -914,6 +979,44 @@ export function getWorkspaceTools(root: string): UnifiedTool[] {
           return `Error: ${err instanceof Error ? err.message : String(err)}`;
         }
       }
-    }
+    },
+    ...(options.shellEnabled
+      ? [
+          {
+            name: 'run_command',
+            displayName: 'run_command',
+            description:
+              'Run a shell command in the configured workspace (Space) and return its exit code, stdout, and stderr. Use for builds, tests, git, scripts, and local computer tasks. Always asks for approval; approval lasts only for the current agent run.',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                command: { type: 'string', description: 'Shell command to run in the workspace root.' },
+                timeout_seconds: {
+                  type: 'integer',
+                  description: 'Maximum run time in seconds (1-120, default 60).'
+                }
+              },
+              required: ['command'],
+              additionalProperties: false
+            },
+            source: 'builtin' as const,
+            requireConfirm: false,
+            approvalReason: 'Running a shell command always requires confirmation.',
+            needsApproval: async () => true,
+            execute: async (args: Record<string, unknown>) => {
+              const command = typeof args.command === 'string' ? args.command.trim() : '';
+              if (!command) return 'Error: "command" is required.';
+              if (command.length > 4000) return 'Error: command is too long (4000 chars max).';
+              const rawTimeout =
+                typeof args.timeout_seconds === 'number' && Number.isFinite(args.timeout_seconds)
+                  ? args.timeout_seconds
+                  : 60;
+              const timeoutSeconds = Math.round(Math.min(120, Math.max(1, rawTimeout)));
+              const result = await runShellCommand(root, command, timeoutSeconds);
+              return result.length > 24_000 ? `${result.slice(0, 24_000)}\n[output truncated]` : result;
+            }
+          }
+        ]
+      : [])
   ];
 }

@@ -59,7 +59,13 @@ interface AgentDrawerProps {
   onClose: () => void;
 }
 
-const WORKSPACE_FILE_TOOLS = new Set(['write_file', 'edit_file', 'move_file', 'delete_file']);
+const WORKSPACE_FILE_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'move_file',
+  'delete_file',
+  'run_command'
+]);
 
 type AgentTab = 'runs' | 'skills' | 'automations' | 'plugins';
 type ScheduleKind = AutomationSchedule['kind'];

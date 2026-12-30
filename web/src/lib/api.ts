@@ -87,6 +87,7 @@ export interface PublicAppSettings {
   lanPort: number;
   agentMaxSteps: number;
   workspaceRoot: string;
+  agentShellEnabled: boolean;
   uiAccent: 'moss' | 'amber' | 'ocean' | 'rose';
   uiFontScale: 'compact' | 'default' | 'large';
   uiReducedMotion: boolean;

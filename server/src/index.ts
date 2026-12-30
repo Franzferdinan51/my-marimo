@@ -252,7 +252,8 @@ const agentRunner = new AgentRunner({
     const workspaceRoot = configuredWorkspaceRoot(settings.workspaceRoot);
     return getActiveTools(mcpManager, mcpConfig, {
       ...(context ?? {}),
-      ...(workspaceRoot ? { workspaceRoot } : {})
+      ...(workspaceRoot ? { workspaceRoot } : {}),
+      ...(settings.agentShellEnabled ? { workspaceShellEnabled: true } : {})
     });
   },
   buildSystemPrompt: (tools, options) => buildAgentPromptForTools(tools, options),
@@ -327,7 +328,13 @@ app.get('/api/health', async (_req, res) => {
   const [mcpConfig, settings] = await Promise.all([loadEffectiveMcpConfig(), loadSettings()]);
   const workspaceRoot = configuredWorkspaceRoot(settings.workspaceRoot);
   const activeTools = settings.omniFcEnabled
-    ? getActiveTools(mcpManager, mcpConfig, workspaceRoot ? { workspaceRoot } : undefined)
+    ? getActiveTools(
+        mcpManager,
+        mcpConfig,
+        workspaceRoot
+          ? { workspaceRoot, workspaceShellEnabled: settings.agentShellEnabled }
+          : undefined
+      )
     : [];
   const corePromptTokens = await estimateCorePromptTokens();
   const toolsChars =
@@ -622,8 +629,13 @@ app.delete('/api/voices/:name', async (req, res) => {
 
 function redactLanSettings(publicSettings: ReturnType<typeof toPublicSettings>) {
   // Paired LAN clients cannot change host-only settings; don't disclose the
-  // host's absolute workspace path or step budget in GET or PUT responses.
-  const { workspaceRoot: _workspaceRoot, agentMaxSteps: _agentMaxSteps, ...lanSettings } = publicSettings;
+  // host's absolute workspace path, shell switch, or step budget in GET or PUT responses.
+  const {
+    workspaceRoot: _workspaceRoot,
+    agentMaxSteps: _agentMaxSteps,
+    agentShellEnabled: _agentShellEnabled,
+    ...lanSettings
+  } = publicSettings;
   return lanSettings;
 }
 
@@ -647,6 +659,7 @@ app.put('/api/settings', async (req, res) => {
       delete incoming.omniGatewayUrl;
       delete incoming.workspaceRoot;
       delete incoming.agentMaxSteps;
+      delete incoming.agentShellEnabled;
     }
     if (incoming.workspaceRoot !== undefined) {
       if (typeof incoming.workspaceRoot !== 'string') {
@@ -1298,7 +1311,13 @@ app.post('/api/chat/text', async (req, res) => {
         ? await readWorkspaceInstructions(workspaceRoot)
         : '';
     const activeTools = settings.omniFcEnabled
-      ? getActiveTools(mcpManager, mcpConfig, workspaceRoot ? { workspaceRoot } : undefined)
+      ? getActiveTools(
+          mcpManager,
+          mcpConfig,
+          workspaceRoot
+            ? { workspaceRoot, workspaceShellEnabled: settings.agentShellEnabled }
+            : undefined
+        )
       : [];
     const mcpSection = settings.omniFcEnabled
       ? [

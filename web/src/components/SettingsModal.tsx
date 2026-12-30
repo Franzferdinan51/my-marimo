@@ -1085,6 +1085,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
 
                 <h3>Agent behavior</h3>
+                <label className="toggle-row">
+                  <div>
+                    <strong>Allow shell commands</strong>
+                    <span className="muted-text">
+                      Adds the <code>run_command</code> tool so the agent can run tests, builds, git, and local scripts inside the workspace folder. Every command asks for approval; approval lasts only for the current run. Host-only; not available to paired LAN devices.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.agentShellEnabled)}
+                    disabled={!settings.workspaceRoot}
+                    onChange={(e) => void patch({ agentShellEnabled: e.target.checked })}
+                  />
+                </label>
                 <div className="field-stack">
                   <label className="field-label" htmlFor="st-agent-steps">
                     Max model steps per agent run
