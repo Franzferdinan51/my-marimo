@@ -67,6 +67,7 @@ export interface PublicAppSettings {
   omniFcEnabled: boolean;
   omniVisionEnabled: boolean;
   omniStartMuted: boolean;
+  omniInputDeviceId: string;
   omniUseTts: boolean;
   omniOutputVolume: number;
   omniConnectSound: boolean;

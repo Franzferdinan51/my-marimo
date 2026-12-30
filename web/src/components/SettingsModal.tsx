@@ -75,6 +75,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [lan, setLan] = useState<LanStatus | null>(null);
   const [mcpStatuses, setMcpStatuses] = useState<McpServerStatus[]>([]);
   const [voices, setVoices] = useState<string[]>([]);
+  const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
   const [busyMsg, setBusyMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -106,6 +107,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [lan?.activePin?.expiresAt]);
+
+  useEffect(() => {
+    if (!open) return;
+    const md = navigator.mediaDevices;
+    if (!md?.enumerateDevices) {
+      setMicDevices([]);
+      return;
+    }
+    const load = () => {
+      void md
+        .enumerateDevices()
+        .then((devices) => setMicDevices(devices.filter((d) => d.kind === 'audioinput')))
+        .catch(() => setMicDevices([]));
+    };
+    load();
+    md.addEventListener?.('devicechange', load);
+    return () => md.removeEventListener?.('devicechange', load);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -660,6 +679,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => void patch({ omniVisionEnabled: e.target.checked })}
                   />
                 </label>
+
+                <div className="field-stack">
+                  <label className="field-label" htmlFor="marimo-mic-device">
+                    Microphone
+                  </label>
+                  <select
+                    id="marimo-mic-device"
+                    value={settings.omniInputDeviceId || ''}
+                    onChange={(e) => void patch({ omniInputDeviceId: e.target.value })}
+                  >
+                    <option value="">System default microphone</option>
+                    {micDevices.map((device, index) => (
+                      <option key={device.deviceId || `mic-${index}`} value={device.deviceId}>
+                        {device.label || `Microphone ${index + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="muted-text">
+                    Pick the headset or mic you want calls to use. Device names appear after you grant
+                    microphone permission once; reopening Settings refreshes the list.
+                  </span>
+                </div>
 
                 <label className="toggle-row">
                   <div>

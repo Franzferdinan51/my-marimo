@@ -587,7 +587,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       const startMuted = options.preserveMute ? muted : Boolean(settingsRef.current.omniStartMuted);
       mic.setMuted(startMuted);
       setMuted(startMuted);
-      await mic.start();
+      await mic.start(settingsRef.current.omniInputDeviceId || '');
       if (!isCurrent()) {
         mic.stop();
         return;

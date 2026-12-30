@@ -32,6 +32,8 @@ import {
   buildIosCaProfile,
   ensureLanCertificate,
   ensureTailscaleCertificate,
+  ensureTailscaleServe,
+  getTailscaleServeInfo,
   getAllowedLanOrigins,
   getLanIps,
   getTailscaleDnsName,
@@ -553,6 +555,11 @@ async function startLanServer(port: number): Promise<void> {
   });
   lanServer = server;
   activeLanPort = port;
+  try {
+    await ensureTailscaleServe(port);
+  } catch {
+    // Tailscale Serve is optional; direct LAN HTTPS stays available.
+  }
 }
 
 async function stopLanServer(): Promise<void> {
@@ -580,11 +587,18 @@ app.get('/api/lan/status', async (_req, res) => {
   const urls = activeLanPort ? ips.map((ip) => `https://${ip}:${activeLanPort}/`) : [];
   const tailscaleDns = getTailscaleDnsName();
   if (activeLanPort && tailscaleDns) urls.push(`https://${tailscaleDns}:${activeLanPort}/`);
+  const tailscaleServe = activeLanPort
+    ? await getTailscaleServeInfo(activeLanPort)
+    : { enabled: false, url: null, target: null };
+  if (tailscaleServe.url && !urls.includes(`${tailscaleServe.url}/`)) {
+    urls.push(`${tailscaleServe.url}/`);
+  }
   res.json({
     enabled: activeLanPort !== null,
     configuredEnabled: settings.lanModeEnabled,
     port: activeLanPort ?? settings.lanPort,
     urls,
+    tailscaleServe,
     activePin: lanAuth.getActivePin(),
     devices: await lanAuth.listDevices()
   });
@@ -607,10 +621,20 @@ app.post('/api/lan/toggle', async (req, res) => {
     }
     await saveSettings({ lanModeEnabled: enabled, lanPort: port });
     const ips = getLanIps();
+    const urls = activeLanPort ? ips.map((ip) => `https://${ip}:${activeLanPort}/`) : [];
+    const tailscaleDns = getTailscaleDnsName();
+    if (activeLanPort && tailscaleDns) urls.push(`https://${tailscaleDns}:${activeLanPort}/`);
+    const tailscaleServe = activeLanPort
+      ? await getTailscaleServeInfo(activeLanPort)
+      : { enabled: false, url: null, target: null };
+    if (tailscaleServe.url && !urls.includes(`${tailscaleServe.url}/`)) {
+      urls.push(`${tailscaleServe.url}/`);
+    }
     res.json({
       enabled: activeLanPort !== null,
       port: activeLanPort ?? port,
-      urls: activeLanPort ? ips.map((ip) => `https://${ip}:${activeLanPort}/`) : [],
+      urls,
+      tailscaleServe,
       activePin: lanAuth.getActivePin(),
       devices: await lanAuth.listDevices()
     });

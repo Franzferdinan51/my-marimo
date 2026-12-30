@@ -165,7 +165,7 @@ export class OmniAudioCapture {
     this.callbacks.onUnit(float32ToBase64(exact));
   }
 
-  async start(): Promise<void> {
+  async start(deviceId = ''): Promise<void> {
     if (this.running) return;
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Microphone access requires HTTPS (on LAN/phone) or localhost.');
@@ -173,18 +173,38 @@ export class OmniAudioCapture {
 
     // Keep echoCancellation on so assistant TTS does not loop back,
     // but disable noiseSuppression/autoGainControl which can suppress real speech.
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: false,
-          autoGainControl: false
-        },
-        video: false
-      });
-    } catch (err) {
-      throw new Error(describeMicrophoneError(err));
+    // Some phones/browsers reject individual constraints or a deviceId override;
+    // fall back progressively instead of failing the call with no microphone.
+    const baseAudio: MediaTrackConstraints = {
+      echoCancellation: true,
+      noiseSuppression: false,
+      autoGainControl: false
+    };
+    if (deviceId) baseAudio.deviceId = { exact: deviceId };
+    const attempts: MediaStreamConstraints[] = [
+      { audio: { ...baseAudio, channelCount: 1 }, video: false },
+      { audio: baseAudio, video: false },
+      { audio: true, video: false }
+    ];
+    let lastErr: unknown = null;
+    for (const constraints of attempts) {
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia(constraints);
+        break;
+      } catch (err) {
+        lastErr = err;
+        const name =
+          err && typeof err === 'object' && 'name' in err
+            ? String((err as { name?: unknown }).name ?? '')
+            : '';
+        // Never retry a user denial; ask once and respect it.
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+          break;
+        }
+      }
+    }
+    if (!this.stream) {
+      throw new Error(describeMicrophoneError(lastErr));
     }
 
     const Ctx =

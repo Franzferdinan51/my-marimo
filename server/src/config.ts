@@ -51,6 +51,8 @@ export interface AppSettings {
   omniFcEnabled: boolean;
   omniVisionEnabled: boolean;
   omniStartMuted: boolean;
+  /** Optional input device id for the microphone ("" = system default). */
+  omniInputDeviceId: string;
   omniUseTts: boolean;
   omniOutputVolume: number;
   omniConnectSound: boolean;
@@ -123,6 +125,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   omniFcEnabled: false,
   omniVisionEnabled: false,
   omniStartMuted: false,
+  omniInputDeviceId: '',
   omniUseTts: true,
   omniOutputVolume: 100,
   omniConnectSound: true,
@@ -284,6 +287,11 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
       typeof raw.omniStartMuted === 'boolean'
         ? raw.omniStartMuted
         : DEFAULT_SETTINGS.omniStartMuted,
+    omniInputDeviceId:
+      typeof raw.omniInputDeviceId === 'string' &&
+      /^[A-Za-z0-9_.:+-]{0,256}$/.test(raw.omniInputDeviceId.trim())
+        ? raw.omniInputDeviceId.trim()
+        : '',
     omniUseTts:
       typeof raw.omniUseTts === 'boolean' ? raw.omniUseTts : DEFAULT_SETTINGS.omniUseTts,
     omniOutputVolume: sanitizeNotificationVolume(

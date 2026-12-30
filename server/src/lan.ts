@@ -410,6 +410,96 @@ export async function ensureTailscaleCertificate(): Promise<TailscaleCertificate
   }
 }
 
+export interface TailscaleServeInfo {
+  enabled: boolean;
+  url: string | null;
+  target: string | null;
+}
+
+const TAILSCALE_SERVE_MARKER_PATH = path.join(CERTS_DIR, 'tailscale-serve.json');
+
+function findServe443Target(stdout: string): string | null {
+  try {
+    const parsed = JSON.parse(stdout) as {
+      Web?: Record<string, { Handlers?: Record<string, { Proxy?: unknown }> }>;
+    };
+    const web = parsed.Web;
+    if (!web || typeof web !== 'object') return null;
+    for (const [key, entry] of Object.entries(web)) {
+      if (!key.endsWith(':443')) continue;
+      for (const handler of Object.values(entry?.Handlers ?? {})) {
+        if (handler && typeof handler.Proxy === 'string') return handler.Proxy;
+      }
+    }
+  } catch {
+    // Ignore malformed status output.
+  }
+  return null;
+}
+
+async function readServe443Target(): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync('tailscale', ['serve', 'status', '--json'], {
+      timeout: 5000
+    });
+    return findServe443Target(stdout);
+  } catch {
+    return null;
+  }
+}
+
+function serveTargetsPort(target: string | null, port: number): boolean {
+  return Boolean(target && (target.includes(`127.0.0.1:${port}`) || target.includes(`localhost:${port}`)));
+}
+
+export async function getTailscaleServeInfo(port: number): Promise<TailscaleServeInfo> {
+  const hostname = getTailscaleDnsName();
+  const target = await readServe443Target();
+  const enabled = Boolean(hostname && serveTargetsPort(target, port));
+  return { enabled, url: enabled && hostname ? `https://${hostname}` : null, target };
+}
+
+/**
+ * Point Tailscale Serve's HTTPS :443 handler at this LAN HTTPS port when nothing
+ * else already owns :443. Keeps the direct :9530 MagicDNS URL working too.
+ */
+export async function ensureTailscaleServe(port: number): Promise<TailscaleServeInfo> {
+  const hostname = getTailscaleDnsName();
+  if (!hostname) return { enabled: false, url: null, target: null };
+  const existing = await readServe443Target();
+  if (existing && !serveTargetsPort(existing, port)) {
+    let owned = false;
+    try {
+      const marker = JSON.parse(await fs.readFile(TAILSCALE_SERVE_MARKER_PATH, 'utf8')) as {
+        hostname?: string;
+      };
+      owned = marker.hostname === hostname;
+    } catch {
+      owned = false;
+    }
+    if (!owned) return { enabled: false, url: null, target: existing };
+  }
+  if (!serveTargetsPort(existing, port)) {
+    await execFileAsync(
+      'tailscale',
+      ['serve', '--bg', '--https=443', `https+insecure://127.0.0.1:${port}`],
+      { timeout: 15_000 }
+    );
+  }
+  const target = await readServe443Target();
+  const enabled = serveTargetsPort(target, port);
+  if (enabled) {
+    await fs.mkdir(CERTS_DIR, { recursive: true }).catch(() => {});
+    await fs.writeFile(
+      TAILSCALE_SERVE_MARKER_PATH,
+      `${JSON.stringify({ hostname, port, target }, null, 2)}\n`,
+      'utf8'
+    ).catch(() => {});
+    return { enabled: true, url: `https://${hostname}`, target };
+  }
+  return { enabled: false, url: null, target };
+}
+
 export async function readLanCaCertificate(): Promise<string> {
   await ensureLanCertificate();
   return fs.readFile(LAN_CA_CERT_PATH, 'utf8');
