@@ -605,3 +605,71 @@ describe('OmniBridgeManager', () => {
     await new Promise<void>((r) => server.close(() => r()));
   });
 });
+
+describe('omni-bridge early session.init buffering', () => {
+  it('buffers session.init sent immediately on open while settings load', async () => {
+    const backend = await createMockBackend();
+    const bridge = new OmniBridgeManager({
+      loadSettings: async () => {
+        await new Promise((r) => setTimeout(r, 80));
+        return {
+          ...DEFAULT_SETTINGS,
+          runtimeMode: 'external-engine' as const,
+          omniEngineUrl: `http://127.0.0.1:${backend.port}`
+        };
+      },
+      loadMcpConfig: async () => {
+        await new Promise((r) => setTimeout(r, 80));
+        return { servers: [] };
+      },
+      mcpManager: new McpManager(),
+      getManagedEngineUrl: () => null
+    });
+
+    const proxyServer = http.createServer();
+    proxyServer.on('upgrade', (req, socket, head) => {
+      bridge.handleUpgrade(req, socket, head, 'local');
+    });
+    await new Promise<void>((r) => proxyServer.listen(0, '127.0.0.1', () => r()));
+    const proxyPort = (proxyServer.address() as { port: number }).port;
+
+    const client = new WebSocket(`ws://127.0.0.1:${proxyPort}/ws/omni?mode=audio`);
+    const created = new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timed out waiting for session.created')), 2000);
+      client.on('message', (data) => {
+        const event = JSON.parse(String(data)) as Record<string, unknown>;
+        if (event.type === 'session.created') {
+          clearTimeout(timer);
+          resolve(event);
+        }
+      });
+      client.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      client.once('open', () => {
+        client.send(JSON.stringify({
+          type: 'session.init',
+          payload: { mode: 'full_duplex', input_mode: 'audio', use_tts: true }
+        }));
+        resolve();
+      });
+      client.once('error', reject);
+    });
+
+    const sessionCreated = await created;
+    assert.equal(sessionCreated.session_id, 'mock-sess-1');
+    assert.equal(bridge.isBusy(), true);
+    assert.ok(backend.received.some((m) => m.type === 'session.init'));
+
+    client.close();
+    await new Promise((r) => setTimeout(r, 50));
+    client.terminate();
+    await backend.close();
+    proxyServer.closeAllConnections?.();
+    await new Promise<void>((r) => proxyServer.close(() => r()));
+  });
+});

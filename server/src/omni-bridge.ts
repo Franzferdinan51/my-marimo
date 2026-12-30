@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
-import WebSocket, { WebSocketServer } from 'ws';
+import WebSocket, { WebSocketServer, type RawData } from 'ws';
 import { saveChat, type ChatMode, type StoredChatMessage } from './chats.js';
 import { VOICES_DIR, normalizeEndpoint, type AppSettings, type McpConfig } from './config.js';
 import type { McpManager } from './mcp.js';
@@ -521,6 +521,14 @@ export class OmniBridgeManager {
     clientWs: WebSocket,
     opts: { source: 'local' | 'lan'; takeover: boolean; chatId?: string; modality: 'audio' | 'omni' }
   ): Promise<void> {
+    // The browser sends session.init as soon as the socket opens. Buffer frames
+    // until settings/MCP config finish loading and the real handler is attached.
+    const earlyMessages: RawData[] = [];
+    const bufferEarlyMessage = (raw: RawData) => {
+      earlyMessages.push(raw);
+    };
+    clientWs.on('message', bufferEarlyMessage);
+
     if (this.active) {
       if (opts.takeover) {
         await this.forceCloseActive('taken_over');
@@ -661,7 +669,7 @@ export class OmniBridgeManager {
     }, BACKEND_INIT_TIMEOUT_MS);
     clientInitTimer.unref?.();
 
-    clientWs.on('message', (raw) => {
+    const onClientMessage = (raw: RawData) => {
       let event: Record<string, unknown>;
       try {
         event = JSON.parse(String(raw)) as Record<string, unknown>;
@@ -748,7 +756,13 @@ export class OmniBridgeManager {
       if (wrapped) {
         sendJson(handle.backendWs, wrapped);
       }
-    });
+    };
+
+    clientWs.off('message', bufferEarlyMessage);
+    clientWs.on('message', onClientMessage);
+    for (const raw of earlyMessages.splice(0)) {
+      onClientMessage(raw);
+    }
 
     clientWs.on('close', () => {
       clearTimeout(clientInitTimer);
