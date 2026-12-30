@@ -1615,7 +1615,7 @@ if (fs.existsSync(WEB_DIST_DIR)) {
       setHeaders: (res, filePath) => {
         // Icons and manifest should revalidate so cached HTML fallbacks or old
         // icon art don't stick after an upgrade.
-        if (/\.(ico|png|json)$/i.test(filePath) && !filePath.includes(`${path.sep}assets${path.sep}`)) {
+        if (/\.(ico|png|json|js)$/i.test(filePath) && !filePath.includes(`${path.sep}assets${path.sep}`)) {
           res.setHeader('Cache-Control', 'no-cache');
         }
       }
