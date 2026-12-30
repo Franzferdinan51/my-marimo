@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './config.js';
 
 /**
@@ -10,7 +11,7 @@ import { DATA_DIR } from './config.js';
  * output to data/server.log. Returns the scheduled restart description.
  */
 export function scheduleSelfRestart(): { entry: string; logPath: string } {
-  const distEntry = path.resolve(__dirname, 'index.js');
+  const distEntry = fileURLToPath(new URL('./index.js', import.meta.url));
   const entry = fs.existsSync(distEntry) ? distEntry : path.resolve(process.argv[1] || '');
   if (!entry || !fs.existsSync(entry)) {
     throw new Error('Could not locate the server entry point for restart.');
