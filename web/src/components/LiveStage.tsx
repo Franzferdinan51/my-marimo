@@ -92,8 +92,8 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   const [muted, setMuted] = useState(false);
   const [visionSource, setVisionSource] = useState<VisionSource>('off');
   const [videoStream, setVideoStream] = useState<MediaStream | null>(null);
-  const [facing, setFacing] = useState<CameraFacing>('user');
-  const [showCaptions, setShowCaptions] = useState(true);
+  const [facing, setFacing] = useState<CameraFacing>(settings.omniCameraFacing);
+  const [showCaptions, setShowCaptions] = useState(settings.chatShowCaptions);
   const [captionText, setCaptionText] = useState('');
   const [captionPhase, setCaptionPhase] = useState<CaptionPhase>('recent');
   const [captionTurnKey, setCaptionTurnKey] = useState(0);
@@ -224,6 +224,14 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   useEffect(() => {
     onLiveActiveChange(liveState === 'active' || liveState === 'connecting');
   }, [liveState, onLiveActiveChange]);
+
+  useEffect(() => {
+    setShowCaptions(settings.chatShowCaptions);
+  }, [settings.chatShowCaptions]);
+
+  useEffect(() => {
+    if (visionSource === 'off') setFacing(settings.omniCameraFacing);
+  }, [settings.omniCameraFacing, visionSource]);
 
   useEffect(() => {
     const el = previewElRef.current;
@@ -1013,7 +1021,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
               </div>
             </div>
 
-            <div className="transcript-list">
+            <div className={`transcript-list${settings.chatCompact ? ' is-compact' : ''}`}>
               {messages.length === 0 ? (
                 <p className="muted-text empty-note">
                   Type a message below or tap Talk. Conversations stay saved on this device.

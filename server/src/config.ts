@@ -31,6 +31,9 @@ export type GrowthFeedbackMode = 'review' | 'auto-summary' | 'quiet';
 export type ReflectionDetailLevel = 'concise' | 'detailed';
 export type RuntimeMode = 'managed' | 'external-engine' | 'external-gateway';
 export type OmniLanguage = 'en' | 'zh' | 'auto';
+export type UiAccent = 'moss' | 'amber' | 'ocean' | 'rose';
+export type UiFontScale = 'compact' | 'default' | 'large';
+export type CameraFacingSetting = 'user' | 'environment';
 
 export const MIN_OMNI_CONTEXT_TOKENS = 4096;
 export const DEFAULT_OMNI_CONTEXT_TOKENS = 16384;
@@ -70,6 +73,13 @@ export interface AppSettings {
   agentMaxSteps: number;
   /** Optional Space/workspace folder for the confined file tools ("" = off). */
   workspaceRoot: string;
+  uiAccent: UiAccent;
+  uiFontScale: UiFontScale;
+  uiReducedMotion: boolean;
+  chatCompact: boolean;
+  chatShowCaptions: boolean;
+  omniCameraFacing: CameraFacingSetting;
+  reminderPollSeconds: number;
 }
 
 export interface PublicAppSettings extends Omit<AppSettings, 'omniApiKey'> {
@@ -126,7 +136,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lanModeEnabled: false,
   lanPort: DEFAULT_LAN_PORT,
   agentMaxSteps: 8,
-  workspaceRoot: ''
+  workspaceRoot: '',
+  uiAccent: 'moss',
+  uiFontScale: 'default',
+  uiReducedMotion: false,
+  chatCompact: false,
+  chatShowCaptions: true,
+  omniCameraFacing: 'user',
+  reminderPollSeconds: 5
 };
 
 export const DEFAULT_MCP_CONFIG: McpConfig = {
@@ -178,6 +195,34 @@ function sanitizeOmniLanguage(value: unknown): OmniLanguage {
     return value;
   }
   return DEFAULT_SETTINGS.omniLanguage;
+}
+
+function sanitizeUiAccent(value: unknown): UiAccent {
+  if (value === 'moss' || value === 'amber' || value === 'ocean' || value === 'rose') {
+    return value;
+  }
+  return DEFAULT_SETTINGS.uiAccent;
+}
+
+function sanitizeUiFontScale(value: unknown): UiFontScale {
+  if (value === 'compact' || value === 'default' || value === 'large') {
+    return value;
+  }
+  return DEFAULT_SETTINGS.uiFontScale;
+}
+
+function sanitizeCameraFacing(value: unknown): CameraFacingSetting {
+  if (value === 'user' || value === 'environment') {
+    return value;
+  }
+  return DEFAULT_SETTINGS.omniCameraFacing;
+}
+
+function sanitizeReminderPollSeconds(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.round(Math.min(60, Math.max(5, value)));
+  }
+  return DEFAULT_SETTINGS.reminderPollSeconds;
 }
 
 function sanitizePort(value: unknown, fallback: number): number {
@@ -279,7 +324,21 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
       !raw.workspaceRoot.includes('\0') &&
       raw.workspaceRoot.length <= 1024
         ? raw.workspaceRoot.trim()
-        : ''
+        : '',
+    uiAccent: sanitizeUiAccent(raw.uiAccent),
+    uiFontScale: sanitizeUiFontScale(raw.uiFontScale),
+    uiReducedMotion:
+      typeof raw.uiReducedMotion === 'boolean'
+        ? raw.uiReducedMotion
+        : DEFAULT_SETTINGS.uiReducedMotion,
+    chatCompact:
+      typeof raw.chatCompact === 'boolean' ? raw.chatCompact : DEFAULT_SETTINGS.chatCompact,
+    chatShowCaptions:
+      typeof raw.chatShowCaptions === 'boolean'
+        ? raw.chatShowCaptions
+        : DEFAULT_SETTINGS.chatShowCaptions,
+    omniCameraFacing: sanitizeCameraFacing(raw.omniCameraFacing),
+    reminderPollSeconds: sanitizeReminderPollSeconds(raw.reminderPollSeconds)
   };
 }
 

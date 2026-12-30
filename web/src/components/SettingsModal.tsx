@@ -673,6 +673,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </label>
 
+                <div className="field-stack">
+                  <label className="field-label">Default camera</label>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={settings.omniCameraFacing === 'user' ? 'active' : ''}
+                      onClick={() => void patch({ omniCameraFacing: 'user' })}
+                    >
+                      Front camera
+                    </button>
+                    <button
+                      type="button"
+                      className={settings.omniCameraFacing === 'environment' ? 'active' : ''}
+                      onClick={() => void patch({ omniCameraFacing: 'environment' })}
+                    >
+                      Rear camera
+                    </button>
+                  </div>
+                  <span className="muted-text">Used when a camera session starts; you can still flip it in the dock.</span>
+                </div>
+
                 <label className="toggle-row">
                   <div>
                     <strong>Let Marimo use tools (beta)</strong>
@@ -852,6 +873,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => void patch({ muteReminderSound: e.target.checked })}
                   />
                 </label>
+
+                <div className="field-stack">
+                  <label className="field-label" htmlFor="reminder-poll-seconds">Reminder check interval</label>
+                  <select
+                    id="reminder-poll-seconds"
+                    className="text-input"
+                    value={settings.reminderPollSeconds}
+                    onChange={(e) => void patch({ reminderPollSeconds: Number(e.target.value) })}
+                  >
+                    <option value={5}>Every 5 seconds</option>
+                    <option value={15}>Every 15 seconds</option>
+                    <option value={30}>Every 30 seconds</option>
+                    <option value={60}>Every minute</option>
+                  </select>
+                  <span className="muted-text">How often this device checks for due reminders while the app is open.</span>
+                </div>
 
                 <div className="field-stack">
                   <label className="field-label">Reflection detail</label>
@@ -1085,25 +1122,115 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {tab === 'appearance' && (
-              <div className="settings-section">
-                <h3>Theme</h3>
-                <div className="segmented">
-                  <button
-                    type="button"
-                    className={settings.theme === 'light' ? 'active' : ''}
-                    onClick={() => void patch({ theme: 'light' })}
-                  >
-                    Light Moss
-                  </button>
-                  <button
-                    type="button"
-                    className={settings.theme === 'dark-moss' ? 'active' : ''}
-                    onClick={() => void patch({ theme: 'dark-moss' })}
-                  >
-                    Dark Moss
-                  </button>
+              <>
+                <div className="settings-section">
+                  <h3>Theme</h3>
+                  <p className="muted-text">Choose the base surface, then pick an accent color for buttons, glows, and highlights.</p>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={settings.theme === 'light' ? 'active' : ''}
+                      onClick={() => void patch({ theme: 'light' })}
+                    >
+                      Light Moss
+                    </button>
+                    <button
+                      type="button"
+                      className={settings.theme === 'dark-moss' ? 'active' : ''}
+                      onClick={() => void patch({ theme: 'dark-moss' })}
+                    >
+                      Dark Moss
+                    </button>
+                  </div>
                 </div>
-              </div>
+
+                <div className="settings-section">
+                  <h3>Accent color</h3>
+                  <div className="accent-swatches" role="group" aria-label="Accent color">
+                    {(
+                      [
+                        ['moss', 'Moss'],
+                        ['amber', 'Amber'],
+                        ['ocean', 'Ocean'],
+                        ['rose', 'Rose']
+                      ] as Array<[PublicAppSettings['uiAccent'], string]>
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={`accent-swatch${settings.uiAccent === val ? ' active' : ''}`}
+                        data-accent={val}
+                        aria-pressed={settings.uiAccent === val}
+                        onClick={() => void patch({ uiAccent: val })}
+                      >
+                        <span className="accent-swatch-dot" aria-hidden="true" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="settings-section">
+                  <h3>Text size</h3>
+                  <div className="segmented">
+                    {(
+                      [
+                        ['compact', 'Compact'],
+                        ['default', 'Default'],
+                        ['large', 'Large']
+                      ] as Array<[PublicAppSettings['uiFontScale'], string]>
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={settings.uiFontScale === val ? 'active' : ''}
+                        onClick={() => void patch({ uiFontScale: val })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="settings-section">
+                  <h3>Feel</h3>
+                  <label className="toggle-row">
+                    <div>
+                      <strong>Reduce motion</strong>
+                      <span className="muted-text">Tone down water animation, orb movement, and transitions.</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.uiReducedMotion)}
+                      onChange={(e) => void patch({ uiReducedMotion: e.target.checked })}
+                    />
+                  </label>
+
+                  <label className="toggle-row">
+                    <div>
+                      <strong>Compact chat bubbles</strong>
+                      <span className="muted-text">Tighter transcript spacing so more messages fit on screen.</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.chatCompact)}
+                      onChange={(e) => void patch({ chatCompact: e.target.checked })}
+                    />
+                  </label>
+
+                  <label className="toggle-row">
+                    <div>
+                      <strong>Start with live captions on</strong>
+                      <span className="muted-text">Show the speech bubble while Marimo talks. You can still toggle it from the dock.</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.chatShowCaptions)}
+                      onChange={(e) => void patch({ chatShowCaptions: e.target.checked })}
+                    />
+                  </label>
+                </div>
+              </>
             )}
           </div>
         </div>

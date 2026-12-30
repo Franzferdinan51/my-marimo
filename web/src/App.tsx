@@ -66,6 +66,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     const theme = settings?.theme ?? 'light';
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.setAttribute('data-accent', settings?.uiAccent ?? 'moss');
+    document.documentElement.setAttribute('data-font-scale', settings?.uiFontScale ?? 'default');
+    document.documentElement.setAttribute(
+      'data-reduced-motion',
+      settings?.uiReducedMotion ? 'true' : 'false'
+    );
     try {
       window.localStorage.setItem('marimo-theme', theme);
     } catch {
@@ -75,7 +81,7 @@ export const App: React.FC = () => {
     if (meta) {
       meta.setAttribute('content', theme === 'dark-moss' ? '#0d1611' : '#f2f5ee');
     }
-  }, [settings?.theme]);
+  }, [settings?.theme, settings?.uiAccent, settings?.uiFontScale, settings?.uiReducedMotion]);
 
   // Light polling for omni health & due reminders (pauses when tab/PWA is hidden; silent chime during live calls).
   useEffect(() => {
@@ -103,7 +109,7 @@ export const App: React.FC = () => {
     let timer: number | null = null;
     const start = () => {
       if (timer !== null) return;
-      timer = window.setInterval(() => void pollOnce(), 5000);
+      timer = window.setInterval(() => void pollOnce(), Math.max(5, settings?.reminderPollSeconds ?? 5) * 1000);
     };
     const stop = () => {
       if (timer !== null) {
@@ -127,7 +133,7 @@ export const App: React.FC = () => {
       stop();
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [needsPairing, settings?.muteReminderSound, settings?.notificationSound, settings?.notificationVolume, settings?.reminderAlertsEnabled]);
+  }, [needsPairing, settings?.muteReminderSound, settings?.notificationSound, settings?.notificationVolume, settings?.reminderAlertsEnabled, settings?.reminderPollSeconds]);
 
   const showToast = (msg: string) => {
     setToast(msg);

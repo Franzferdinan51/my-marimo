@@ -87,6 +87,13 @@ export interface PublicAppSettings {
   lanPort: number;
   agentMaxSteps: number;
   workspaceRoot: string;
+  uiAccent: 'moss' | 'amber' | 'ocean' | 'rose';
+  uiFontScale: 'compact' | 'default' | 'large';
+  uiReducedMotion: boolean;
+  chatCompact: boolean;
+  chatShowCaptions: boolean;
+  omniCameraFacing: 'user' | 'environment';
+  reminderPollSeconds: number;
   hasOmniApiKey: boolean;
   omniApiKeyPreview: string;
 }
