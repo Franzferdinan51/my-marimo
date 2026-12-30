@@ -26,6 +26,7 @@ import type { McpManager, McpServerStatus } from './mcp.js';
 import { snoozeReminder } from './reminders.js';
 import { listSkills, loadSkillByName } from './skills.js';
 import { getExtraBuiltinTools } from './builtin-extra-tools.js';
+import { getWorkspaceTools } from './workspace.js';
 
 export interface CapturedPhotoInfo {
   file: string;
@@ -41,6 +42,8 @@ export interface BuiltinToolContext {
     saveNote?: boolean;
   }) => Promise<CapturedPhotoInfo | null>;
   runSubagent?: (input: { goal: string; context?: string }) => Promise<string>;
+  /** Absolute Space/workspace root. When omitted, workspace tools are not exposed. */
+  workspaceRoot?: string;
 }
 
 export interface UnifiedTool {
@@ -53,8 +56,30 @@ export interface UnifiedTool {
   serverName?: string;
   originalName?: string;
   requireConfirm: boolean;
+  /** Optional per-call approval check (e.g. only prompt when overwriting a file). */
+  needsApproval?: (args: Record<string, unknown>) => boolean | Promise<boolean>;
+  approvalReason?: string;
   execute: (args: Record<string, unknown>) => Promise<string>;
   getWrittenFile?: (resultText: string) => string | undefined;
+}
+
+/**
+ * Decide whether a tool call needs user confirmation. Tools with a dynamic
+ * `needsApproval` predicate (workspace writes/edits/deletes) use that instead
+ * of the static flag; any error fails closed and requires confirmation.
+ */
+export async function toolNeedsConfirmation(
+  tool: Pick<UnifiedTool, 'requireConfirm' | 'needsApproval'>,
+  args: Record<string, unknown>
+): Promise<boolean> {
+  if (tool.needsApproval) {
+    try {
+      return await tool.needsApproval(args);
+    } catch {
+      return true;
+    }
+  }
+  return tool.requireConfirm;
 }
 
 export interface OpenAiToolDefinition {
@@ -566,7 +591,8 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
         return `# Skill: ${skill.name}\n\n${skill.body}`;
       }
     },
-    ...getExtraBuiltinTools(runSubagent)
+    ...getExtraBuiltinTools(runSubagent),
+    ...(context?.workspaceRoot ? getWorkspaceTools(context.workspaceRoot) : [])
   ];
 }
 
@@ -738,13 +764,51 @@ function formatCompactToolSignature(tool: UnifiedTool): string {
 }
 
 /**
+ * Short "what the assistant can do" line derived from the actually active tools,
+ * so voice and typed chat can answer capability questions accurately.
+ */
+export function formatCapabilitySummary(tools: UnifiedTool[]): string {
+  const names = new Set(tools.map((tool) => tool.name));
+  const abilities: string[] = [];
+  if (names.has('web_search') && names.has('web_fetch')) {
+    abilities.push('search the web and read pages');
+  } else if (names.has('web_search')) {
+    abilities.push('search the web');
+  } else if (names.has('web_fetch')) {
+    abilities.push('read web pages');
+  }
+  if (names.has('load_skill')) abilities.push('load installed skills');
+  if (names.has('create_skill')) abilities.push('create or update reusable skills');
+  if (names.has('schedule_automation')) abilities.push('schedule recurring or one-time automations');
+  if (names.has('list_automations')) abilities.push('list scheduled automations');
+  if (names.has('take_photo')) abilities.push('take photos when vision is on');
+  if (names.has('read_file') || names.has('search_files')) {
+    abilities.push('browse, read, and search files in the configured workspace');
+  }
+  if (names.has('write_file') || names.has('edit_file')) {
+    abilities.push('edit workspace files with confirmation and undo checkpoints');
+  }
+  const mcpTools = tools.filter((tool) => tool.source === 'mcp');
+  if (mcpTools.length > 0) {
+    const mcpNames = mcpTools.slice(0, 10).map((tool) => tool.name).join(', ');
+    abilities.push(
+      `use ${mcpTools.length} connected plugin or MCP tool${mcpTools.length === 1 ? '' : 's'} (${mcpNames}${mcpTools.length > 10 ? ', ...' : ''})`
+    );
+  }
+  if (abilities.length === 0) return '';
+  return `You can also ${abilities.join('; ')}. When asked what you can do, mention these abilities plainly.`;
+}
+
+/**
  * Compact prompt-based tool spec for turn_based text chat (llama-omni-server's
  * turn_based mode does not parse native fc_duplex tool schemas).
  */
 export function formatTextToolPromptSection(tools: UnifiedTool[]): string {
   if (tools.length === 0) return '';
+  const capabilities = formatCapabilitySummary(tools);
   return [
     '## Tool Calling (Text Chat)',
+    ...(capabilities ? [capabilities] : []),
     'To call a tool, reply with ONLY: <tool_call>{"name":"TOOL","arguments":{}}</tool_call>',
     'Wait for the tool result before answering. Otherwise answer directly in plain text.',
     'Tools:',
@@ -829,9 +893,9 @@ export async function runTextChatWithTools(
     if (!tool) {
       const validNames = options.tools.map((t) => t.name).join(', ');
       toolResult = `Error: Unknown tool "${call.name}". Available tools: ${validNames}.`;
-    } else if (tool.requireConfirm) {
+    } else if (await toolNeedsConfirmation(tool, call.arguments)) {
       return {
-        reply: `I need your confirmation before running \`${tool.displayName}\`${tool.serverName ? ` (from \`${tool.serverName}\`)` : ''}. Approval prompts aren't supported in typed chat yet — run it in a live voice call or set \`requireConfirm: false\` in \`data/mcp.json\`.`,
+        reply: `I need your confirmation before running \`${tool.displayName}\`${tool.serverName ? ` (from \`${tool.serverName}\`)` : ''}. Approval prompts aren't supported in typed chat yet — run it in a live voice call or in the Agent drawer.`,
         usedTools
       };
     } else {

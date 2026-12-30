@@ -18,7 +18,16 @@ export const LAN_ADMIN_PREFIXES = [
   '/api/lan/toggle',
   '/api/lan/pair/start',
   '/api/lan/devices',
-  '/api/voices'
+  '/api/voices',
+  // Host-only management surfaces: paired LAN devices must never install plugins
+  // or skills, schedule automations, run agents, or change approval state.
+  '/api/plugins',
+  '/api/clawhub',
+  '/api/approvals',
+  '/api/agent',
+  '/api/automations',
+  '/api/skills',
+  '/api/checkpoints'
 ];
 
 const LAN_MCP_TOGGLE_RE = /^\/api\/mcp\/servers\/[^/]+\/toggle$/;

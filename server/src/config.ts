@@ -65,6 +65,8 @@ export interface AppSettings {
   notificationVolume: number;
   lanModeEnabled: boolean;
   lanPort: number;
+  /** Optional Space/workspace folder for the confined file tools ("" = off). */
+  workspaceRoot: string;
 }
 
 export interface PublicAppSettings extends Omit<AppSettings, 'omniApiKey'> {
@@ -118,7 +120,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notificationSound: 'chime',
   notificationVolume: 70,
   lanModeEnabled: false,
-  lanPort: DEFAULT_LAN_PORT
+  lanPort: DEFAULT_LAN_PORT,
+  workspaceRoot: ''
 };
 
 export const DEFAULT_MCP_CONFIG: McpConfig = {
@@ -256,7 +259,13 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
       typeof raw.lanModeEnabled === 'boolean'
         ? raw.lanModeEnabled
         : DEFAULT_SETTINGS.lanModeEnabled,
-    lanPort: sanitizePort(raw.lanPort, DEFAULT_LAN_PORT)
+    lanPort: sanitizePort(raw.lanPort, DEFAULT_LAN_PORT),
+    workspaceRoot:
+      typeof raw.workspaceRoot === 'string' &&
+      !raw.workspaceRoot.includes('\0') &&
+      raw.workspaceRoot.length <= 1024
+        ? raw.workspaceRoot.trim()
+        : ''
   };
 }
 

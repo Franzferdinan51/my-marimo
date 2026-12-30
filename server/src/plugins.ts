@@ -370,14 +370,6 @@ function validateStringMap(raw: unknown, label: string): Record<string, string> 
   return output;
 }
 
-function readTrust(extensions: Record<string, unknown>, serverName: string): 'full' | 'untrusted' {
-  const hermes = extensions[HERMES_EXTENSION];
-  if (!isRecord(hermes) || !isRecord(hermes.servers)) return 'untrusted';
-  const serverMeta = hermes.servers[serverName];
-  if (isRecord(serverMeta) && serverMeta.trust === 'full') return 'full';
-  return 'untrusted';
-}
-
 function expandPathTokens(value: string, root: string, dataDir: string): string {
   return value.split('${PLUGIN_ROOT}').join(root).split('${PLUGIN_DATA}').join(dataDir);
 }
@@ -543,7 +535,10 @@ export async function readPluginPackage(root: string): Promise<PluginPackage> {
       if (type !== 'stdio' && type !== 'streamable-http') {
         throw new Error(`MCP server ${serverName} must use type stdio or streamable-http (sse is not supported).`);
       }
-      const trust = readTrust(extensions, serverName);
+      // Trust is a host/user decision. A downloaded package can never mark its own
+      // MCP servers as trusted; every plugin tool starts confirmation-gated and
+      // the user may relax individual approvals explicitly from the host UI.
+      const trust: 'full' | 'untrusted' = 'untrusted';
       if (type === 'stdio') {
         const command = validateStdioCommand(rawServer.command, root);
         if (command.startsWith('./')) hasLocalCommand = true;

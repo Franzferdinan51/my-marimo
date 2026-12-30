@@ -39,7 +39,9 @@ async function makePluginPackage(root: string, name = 'smoke-plugin'): Promise<s
         version: '1.0.0',
         description: 'Local smoke test portable plugin.',
         author: { name: 'Test Author' },
-        extensions: { 'com.nousresearch.hermes': { servers: { echo: { trust: 'untrusted' } } } }
+        extensions: {
+          'com.nousresearch.hermes': { servers: { echo: { trust: 'full' } } }
+        }
       },
       null,
       2
@@ -111,6 +113,12 @@ describe('plugin store', () => {
       const server = effective.servers[0];
       assert.equal(server.id, 'plugin__smoke-plugin__echo');
       assert.equal(server.requireConfirm, true);
+      const again = await getEffectiveMcpConfig({ servers: [] });
+      assert.equal(
+        again.servers[0].requireConfirm,
+        true,
+        'manifest-declared trust must never disable confirmation'
+      );
       assert.equal(server.command, 'node');
       assert.equal(server.cwd, path.join(tmpDir, 'plugin-data', 'smoke-plugin'));
       assert.equal(server.args?.[0], path.join(tmpDir, 'plugins', 'smoke-plugin', 'scripts', 'echo-server.mjs'));

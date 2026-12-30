@@ -73,6 +73,7 @@ export interface PublicAppSettings {
   notificationVolume: number;
   lanModeEnabled: boolean;
   lanPort: number;
+  workspaceRoot: string;
   hasOmniApiKey: boolean;
   omniApiKeyPreview: string;
 }
@@ -346,6 +347,26 @@ export const revokeLanDevice = (id: string) =>
   requestJson<{ ok: boolean }>(`/api/lan/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
 export const getSettings = () => requestJson<PublicAppSettings>('/api/settings');
+export interface WorkspaceCheckpointSummary {
+  id: string;
+  createdAt: string;
+  tool: string;
+  root: string;
+  status: 'pending' | 'applied' | 'undone';
+  files: Array<{ relativePath: string; existed: boolean }>;
+}
+
+export const listCheckpoints = (limit = 50) =>
+  requestJson<{ checkpoints: WorkspaceCheckpointSummary[] }>(
+    `/api/checkpoints?limit=${encodeURIComponent(String(limit))}`
+  );
+
+export const undoCheckpoint = (id: string, force = false) =>
+  requestJson<{ ok: true; restored: string[] }>(
+    `/api/checkpoints/${encodeURIComponent(id)}/undo`,
+    { method: 'POST', body: JSON.stringify({ force }) }
+  );
+
 export const updateSettings = (payload: UpdateSettingsPayload) =>
   requestJson<PublicAppSettings>('/api/settings', {
     method: 'PUT',

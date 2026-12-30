@@ -102,6 +102,32 @@ class MarimoPcmCapture extends AudioWorkletProcessor {
 registerProcessor('${WORKLET_PROCESSOR_NAME}', MarimoPcmCapture);
 `;
 
+function describeMicrophoneError(err: unknown): string {
+  const name =
+    err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name ?? '') : '';
+  const fallback =
+    err instanceof Error && err.message
+      ? err.message
+      : 'Could not start the microphone. Check Windows Settings > Privacy & security > Microphone and try again.';
+  switch (name) {
+    case 'NotAllowedError':
+    case 'PermissionDeniedError':
+      return "Microphone permission was denied. Click the microphone icon in Chrome's address bar, choose Allow, then press Talk again.";
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+      return 'No microphone was found. Plug in or enable a microphone in Windows sound settings, then press Talk again.';
+    case 'NotReadableError':
+    case 'TrackStartError':
+      return 'The microphone is busy or could not start. Close other apps using it, check Windows microphone privacy settings, then try again.';
+    case 'OverconstrainedError':
+      return 'The selected microphone does not support voice capture. Set another input device as default in Windows sound settings.';
+    case 'SecurityError':
+      return 'Microphone access was blocked by the browser. Open this page at http://127.0.0.1:3456 or HTTPS and allow microphone access.';
+    default:
+      return fallback;
+  }
+}
+
 export class OmniAudioCapture {
   private stream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
@@ -147,20 +173,27 @@ export class OmniAudioCapture {
 
     // Keep echoCancellation on so assistant TTS does not loop back,
     // but disable noiseSuppression/autoGainControl which can suppress real speech.
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: false,
-        autoGainControl: false
-      },
-      video: false
-    });
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: false,
+          autoGainControl: false
+        },
+        video: false
+      });
+    } catch (err) {
+      throw new Error(describeMicrophoneError(err));
+    }
 
     const Ctx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) throw new Error('Web Audio API is unavailable in this browser.');
+    if (!Ctx) {
+      this.stop();
+      throw new Error('Web Audio API is unavailable in this browser.');
+    }
 
     const ctx = new Ctx();
     this.ctx = ctx;

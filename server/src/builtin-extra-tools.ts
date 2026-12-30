@@ -26,7 +26,7 @@ export function getExtraBuiltinTools(
         additionalProperties: false
       },
       source: 'builtin',
-      requireConfirm: false,
+      requireConfirm: true,
       execute: async (args) => {
         try {
           const saved = await saveSkill({
@@ -67,7 +67,7 @@ export function getExtraBuiltinTools(
         additionalProperties: false
       },
       source: 'builtin',
-      requireConfirm: false,
+      requireConfirm: true,
       execute: async (args) => {
         try {
           const schedule = scheduleFromToolArgs(args);
@@ -125,7 +125,7 @@ export function getExtraBuiltinTools(
         additionalProperties: false
       },
       source: 'builtin',
-      requireConfirm: false,
+      requireConfirm: true,
       execute: async (args) => {
         const query = typeof args.query === 'string' ? args.query.trim() : '';
         if (!query) return 'Error: "query" is required.';
@@ -157,7 +157,7 @@ export function getExtraBuiltinTools(
         additionalProperties: false
       },
       source: 'builtin',
-      requireConfirm: false,
+      requireConfirm: true,
       execute: async (args) => {
         const url = typeof args.url === 'string' ? args.url.trim() : '';
         if (!url) return 'Error: "url" is required.';

@@ -346,6 +346,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       options.forceVision ??
       (visionSource !== 'off' ? visionSource : settings.omniVisionEnabled ? 'camera' : 'off');
     const modality: 'audio' | 'omni' = desiredVision === 'off' ? 'audio' : 'omni';
+    let effectiveModality: 'audio' | 'omni' = modality;
     activeModalityRef.current = modality;
 
     const client = new OmniRealtimeClient({
@@ -467,10 +468,8 @@ export const LiveStage: React.FC<LiveStageProps> = ({
     clientRef.current = client;
 
     try {
-      if (desiredVision !== 'off' && (!options.reuseExistingVideo || !videoRef.current)) {
-        await acquireVideo(desiredVision, facing);
-      }
-
+      // Ask for the microphone FIRST, directly inside the click gesture, so a
+      // camera prompt or failure can never block voice capture.
       const mic = new OmniAudioCapture({
         onUnit: (audioBase64) => {
           const frame =
@@ -485,12 +484,31 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         },
         onLevel: (rms) => setInputLevel(rms)
       });
-      mic.setMuted(muted);
+      mic.setMuted(false);
+      setMuted(false);
       await mic.start();
       micRef.current = mic;
 
+      if (desiredVision !== 'off' && (!options.reuseExistingVideo || !videoRef.current)) {
+        try {
+          await acquireVideo(desiredVision, facing);
+        } catch (cameraErr) {
+          // A camera problem should not kill the microphone or the voice call.
+          stopVideoOnly();
+          setVideoStream(null);
+          setVisionSource('off');
+          activeModalityRef.current = 'audio';
+          effectiveModality = 'audio';
+          setStatusError(
+            `${
+              cameraErr instanceof Error ? cameraErr.message : 'Camera permission was denied or unavailable.'
+            } Continuing with voice only.`
+          );
+        }
+      }
+
       await client.connect({
-        mode: modality,
+        mode: effectiveModality,
         chatId: activeChatId,
         takeover: options.takeover,
         useTts: settings.omniUseTts ?? true
@@ -507,6 +525,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   };
 
   const handleToggleMute = () => {
+    if (liveState === 'idle') return;
     const next = !muted;
     setMuted(next);
     micRef.current?.setMuted(next);
@@ -1103,9 +1122,10 @@ export const LiveStage: React.FC<LiveStageProps> = ({
             type="button"
             className={`dock-btn${muted ? ' is-muted' : ''}`}
             onClick={handleToggleMute}
-            aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
+            disabled={liveState === 'idle'}
+            aria-label={liveState === 'idle' ? 'Microphone (start a call first)' : muted ? 'Unmute microphone' : 'Mute microphone'}
             aria-pressed={muted}
-            title={muted ? 'Unmute' : 'Mute'}
+            title={liveState === 'idle' ? 'Start a call to use the microphone' : muted ? 'Unmute' : 'Mute'}
           >
             {muted ? <MicOff size={19} /> : <Mic size={19} />}
           </button>

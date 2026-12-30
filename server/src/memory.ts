@@ -588,6 +588,7 @@ export async function estimateCorePromptTokens(): Promise<number> {
 
 export interface BuildOmniSystemPromptOptions {
   mcpSection?: string;
+  capabilities?: string;
   dueReminders?: string[];
   modality?: 'audio' | 'omni' | 'text';
   fcEnabled?: boolean;
@@ -635,6 +636,11 @@ export async function buildOmniSystemPrompt(
         : 'Tool calling is off during this live call. Answer from context below.'
     ];
 
+    const capabilities = options.fcEnabled ? options.capabilities?.trim() : '';
+    if (capabilities) {
+      sections.push('', capabilities);
+    }
+
     const memTrim = memory
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -667,8 +673,9 @@ export async function buildOmniSystemPrompt(
       );
     }
 
-    if (options.fcEnabled && skills.length > 0) {
-      const compactSkills = skills
+    const liveSkills = skills.filter((skill) => skill.eligible !== false);
+    if (options.fcEnabled && liveSkills.length > 0) {
+      const compactSkills = liveSkills
         .slice(0, 12)
         .map((s) => {
           const desc = s.description.length > 90 ? `${s.description.slice(0, 87).trimEnd()}...` : s.description;

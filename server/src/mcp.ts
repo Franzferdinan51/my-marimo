@@ -34,6 +34,60 @@ interface ActiveConnection {
   }>;
 }
 
+const MCP_STDIO_ENV_ALLOWLIST = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'TZ',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'XDG_CONFIG_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_DATA_HOME',
+  'SystemRoot',
+  'SYSTEMROOT',
+  'WINDIR',
+  'COMSPEC',
+  'PATHEXT',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'USERPROFILE',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
+  'PROGRAMDATA',
+  'NUMBER_OF_PROCESSORS',
+  'PROCESSOR_ARCHITECTURE'
+];
+
+/**
+ * Stdio MCP servers are third-party processes. Give them only a minimal
+ * environment needed to start, plus the env entries the user explicitly
+ * configured for that server; never the host's full environment (API keys,
+ * tokens, Hermes/LM Studio credentials, etc.).
+ */
+export function buildMcpStdioEnv(
+  overrides: Record<string, string> | undefined,
+  source: NodeJS.ProcessEnv = process.env
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of MCP_STDIO_ENV_ALLOWLIST) {
+    const value = source[key];
+    if (typeof value === 'string') env[key] = value;
+  }
+  if (overrides) {
+    for (const [key, value] of Object.entries(overrides)) {
+      if (typeof value === 'string' && key) env[key] = value;
+    }
+  }
+  return env;
+}
+
 function connectionFingerprint(server: McpServerConfig): string {
   return JSON.stringify({
     enabled: server.enabled,
@@ -173,17 +227,12 @@ export class McpManager {
       throw new Error('stdio MCP server is missing a command');
     }
 
-    const inheritedEnv: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) {
-      if (typeof v === 'string') {
-        inheritedEnv[k] = v;
-      }
-    }
+    const env = buildMcpStdioEnv(server.env);
 
     return new StdioClientTransport({
       command: server.command,
       args: server.args ?? [],
-      env: server.env ? { ...inheritedEnv, ...server.env } : inheritedEnv,
+      env,
       ...(server.cwd ? { cwd: server.cwd } : {})
     });
   }

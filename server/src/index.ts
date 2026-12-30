@@ -122,6 +122,12 @@ import {
 } from './plugins.js';
 import { installClawHubSkill, searchClawHub } from './clawhub.js';
 import { loadAlwaysAllowedTools, revokeToolAlways } from './approvals.js';
+import {
+  configuredWorkspaceRoot,
+  listCheckpoints,
+  prepareWorkspaceRoot,
+  undoCheckpoint
+} from './workspace.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -212,8 +218,12 @@ const agentRunner = new AgentRunner({
       signal: options.signal
     }),
   buildTools: async (context) => {
-    const mcpConfig = await loadEffectiveMcpConfig();
-    return getActiveTools(mcpManager, mcpConfig, context);
+    const [mcpConfig, settings] = await Promise.all([loadEffectiveMcpConfig(), loadSettings()]);
+    const workspaceRoot = configuredWorkspaceRoot(settings.workspaceRoot);
+    return getActiveTools(mcpManager, mcpConfig, {
+      ...(context ?? {}),
+      ...(workspaceRoot ? { workspaceRoot } : {})
+    });
   },
   buildSystemPrompt: (tools) => buildAgentPromptForTools(tools),
   buildAnswerSystemPrompt: () => buildAgentAnswerPrompt(),
@@ -284,7 +294,10 @@ app.use(async (req, res, next) => {
 
 app.get('/api/health', async (_req, res) => {
   const [mcpConfig, settings] = await Promise.all([loadEffectiveMcpConfig(), loadSettings()]);
-  const activeTools = settings.omniFcEnabled ? getActiveTools(mcpManager, mcpConfig) : [];
+  const workspaceRoot = configuredWorkspaceRoot(settings.workspaceRoot);
+  const activeTools = settings.omniFcEnabled
+    ? getActiveTools(mcpManager, mcpConfig, workspaceRoot ? { workspaceRoot } : undefined)
+    : [];
   const corePromptTokens = await estimateCorePromptTokens();
   const toolsChars =
     activeTools.length > 0 ? JSON.stringify(toOpenAiTools(activeTools)).length : 0;
@@ -591,11 +604,41 @@ app.put('/api/settings', async (req, res) => {
       delete incoming.omniModelDir;
       delete incoming.omniEngineUrl;
       delete incoming.omniGatewayUrl;
+      delete incoming.workspaceRoot;
+    }
+    if (incoming.workspaceRoot !== undefined) {
+      if (typeof incoming.workspaceRoot !== 'string') {
+        res.status(400).json({ error: 'workspaceRoot must be a folder path string.' });
+        return;
+      }
+      incoming.workspaceRoot = await prepareWorkspaceRoot(incoming.workspaceRoot);
     }
     const saved = await saveSettings(incoming);
     res.json(toPublicSettings(saved));
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/checkpoints', async (req, res) => {
+  try {
+    const limit = Number(req.query.limit ?? 50);
+    res.json({ checkpoints: await listCheckpoints(Number.isFinite(limit) ? limit : 50) });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/checkpoints/:id/undo', async (req, res) => {
+  const id = String(req.params.id ?? '');
+  const force = Boolean((req.body ?? {}).force);
+  try {
+    const result = await undoCheckpoint(id, { force });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const status = message === 'Checkpoint not found.' ? 404 : /Undo blocked/.test(message) ? 409 : 400;
+    res.status(status).json({ error: message });
   }
 });
 
@@ -1206,7 +1249,10 @@ app.post('/api/chat/text', async (req, res) => {
       loadEffectiveMcpConfig(),
       listDueReminders().catch(() => ({ due: [] }))
     ]);
-    const activeTools = settings.omniFcEnabled ? getActiveTools(mcpManager, mcpConfig) : [];
+    const workspaceRoot = configuredWorkspaceRoot(settings.workspaceRoot);
+    const activeTools = settings.omniFcEnabled
+      ? getActiveTools(mcpManager, mcpConfig, workspaceRoot ? { workspaceRoot } : undefined)
+      : [];
     const mcpSection = settings.omniFcEnabled
       ? [
           formatMcpRoutingSection(activeTools, mcpManager.getStatuses(mcpConfig)),

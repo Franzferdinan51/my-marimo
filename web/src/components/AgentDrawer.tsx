@@ -42,6 +42,7 @@ import {
   searchClawHub,
   searchPluginCatalog,
   setPluginEnabled,
+  undoCheckpoint,
   updateAutomation,
   type AgentRun,
   type AgentRunStatus,
@@ -114,6 +115,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [startingRun, setStartingRun] = useState(false);
   const [busyRunId, setBusyRunId] = useState<string | null>(null);
+  const [checkpointBusy, setCheckpointBusy] = useState<string | null>(null);
+  const [undoConflicts, setUndoConflicts] = useState<Record<string, string>>({});
 
   // Skills
   const [skills, setSkills] = useState<SkillMetadata[]>([]);
@@ -233,6 +236,36 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
   const clearFeedback = () => {
     setError('');
     setNotice('');
+  };
+
+  const handleUndoCheckpoint = async (id: string, force = false) => {
+    setError('');
+    setNotice('');
+    setCheckpointBusy(id);
+    try {
+      const result = await undoCheckpoint(id, force);
+      setNotice(`Restored ${result.restored.join(', ')} from the undo checkpoint.`);
+      setUndoConflicts((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      await refreshRuns();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      if (/Undo blocked/.test(message)) {
+        setUndoConflicts((prev) => ({ ...prev, [id]: message }));
+      }
+    } finally {
+      setCheckpointBusy(null);
+    }
+  };
+
+  const checkpointIdForStep = (content?: string): string | null => {
+    if (!content) return null;
+    const match = content.match(/\[checkpoint:\s*(cp_[a-z0-9_]+)\]/);
+    return match ? match[1] : null;
   };
 
   // ── Run actions ─────────────────────────────────────────────────────────
@@ -834,6 +867,36 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                                   )}
                                   {step.content && (
                                     <pre className="agent-step-pre">{truncate(step.content)}</pre>
+                                  )}
+                                  {step.kind === 'tool_result' && checkpointIdForStep(step.content) && (
+                                    <div className="agent-step-actions">
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        disabled={checkpointBusy === checkpointIdForStep(step.content)}
+                                        onClick={() => {
+                                          const id = checkpointIdForStep(step.content);
+                                          if (id) void handleUndoCheckpoint(id, false);
+                                        }}
+                                      >
+                                        {checkpointBusy === checkpointIdForStep(step.content)
+                                          ? 'Undoing…'
+                                          : 'Undo file change'}
+                                      </button>
+                                      {undoConflicts[checkpointIdForStep(step.content) as string] && (
+                                        <button
+                                          type="button"
+                                          className="btn btn-secondary btn-sm"
+                                          disabled={checkpointBusy === checkpointIdForStep(step.content)}
+                                          onClick={() => {
+                                            const id = checkpointIdForStep(step.content);
+                                            if (id) void handleUndoCheckpoint(id, true);
+                                          }}
+                                        >
+                                          Force undo
+                                        </button>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
                               ))}

@@ -87,5 +87,27 @@ describe('LanAuthManager', () => {
     assert.equal(isLanAdminRoute('POST', '/api/lan/toggle'), true);
     assert.equal(isLanAdminRoute('GET', '/api/voices'), true);
     assert.equal(isLanAdminRoute('GET', '/api/settings'), false);
+
+    // Admin management routes are host-only even for paired devices.
+    for (const [method, route] of [
+      ['POST', '/api/plugins/install'],
+      ['POST', '/api/plugins/smoke/enable'],
+      ['DELETE', '/api/plugins/smoke'],
+      ['GET', '/api/plugins'],
+      ['POST', '/api/clawhub/install'],
+      ['GET', '/api/approvals'],
+      ['POST', '/api/approvals/always'],
+      ['POST', '/api/agent/runs'],
+      ['GET', '/api/agent/runs'],
+      ['POST', '/api/automations'],
+      ['DELETE', '/api/automations/a1'],
+      ['GET', '/api/skills'],
+      ['POST', '/api/skills'],
+      ['GET', '/api/skills/test'],
+      ['GET', '/api/checkpoints'],
+      ['POST', '/api/checkpoints/cp_test_123/undo']
+    ] as const) {
+      assert.equal(isLanAdminRoute(method, route), true, `${method} ${route} should be host-only`);
+    }
   });
 });

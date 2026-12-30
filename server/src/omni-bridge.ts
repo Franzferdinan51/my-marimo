@@ -11,12 +11,15 @@ import { buildOmniSystemPrompt } from './memory.js';
 import { savePhotoFromBase64 } from './photos.js';
 import { listDueReminders } from './reminders.js';
 import {
+  formatCapabilitySummary,
   formatMcpRoutingSection,
   getActiveTools,
   toOpenAiTools,
+  toolNeedsConfirmation,
   type CapturedPhotoInfo,
   type UnifiedTool
 } from './tools.js';
+import { configuredWorkspaceRoot } from './workspace.js';
 
 export const OMNI_WS_PATH = '/ws/omni';
 export const DEFAULT_OMNI_MODEL_ID = 'MiniCPM-o-5.5';
@@ -582,7 +585,8 @@ export class OmniBridgeManager {
     const activeTools = fcEnabled
       ? getActiveTools(this.deps.mcpManager, mcpConfig, {
           capturePhoto: (photoOpts) =>
-            sessionHandle ? this.captureSessionPhoto(sessionHandle, photoOpts) : Promise.resolve(null)
+            sessionHandle ? this.captureSessionPhoto(sessionHandle, photoOpts) : Promise.resolve(null),
+          workspaceRoot: configuredWorkspaceRoot(settings.workspaceRoot)
         })
       : [];
     const toolMap = new Map<string, UnifiedTool>(activeTools.map((t) => [t.name, t]));
@@ -796,6 +800,9 @@ export class OmniBridgeManager {
       : undefined;
     const systemPrompt = await buildOmniSystemPrompt({
       mcpSection,
+      capabilities: handle.info.fcEnabled
+        ? formatCapabilitySummary(Array.from(handle.toolMap.values()))
+        : undefined,
       dueReminders: due.map((r) => `${r.task} (due ${r.dueLabel})`),
       modality: requestedModality,
       fcEnabled: handle.info.fcEnabled,
@@ -1112,7 +1119,7 @@ export class OmniBridgeManager {
     }
 
     let approved = true;
-    if (tool.requireConfirm) {
+    if (await toolNeedsConfirmation(tool, args)) {
       sendJson(handle.clientWs, {
         type: 'marimo.tool_confirm_request',
         tool_call_id: toolCallId,

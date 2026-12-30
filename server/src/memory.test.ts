@@ -181,6 +181,23 @@ describe('buildOmniSystemPrompt language directive', () => {
     assert.match(liveFc, /Tools are enabled for this call/);
     assert.match(liveFc, /## MCP Routing/);
   });
+
+  it('adds enabled capabilities to the live voice prompt and hides ineligible skills', async () => {
+    const skillDir = path.join(tmpDir, 'skills', 'gated-live');
+    await fs.mkdir(skillDir, { recursive: true });
+    await fs.writeFile(
+      path.join(skillDir, 'SKILL.md'),
+      '---\nname: gated-live\ndescription: Needs absent tools.\nmetadata: {"openclaw":{"requires":{"env":["MARIMO_LIVE_TEST_MISSING"]}}}\n---\n# Gated\n'
+    );
+    const prompt = await memory.buildOmniSystemPrompt({
+      modality: 'audio',
+      fcEnabled: true,
+      language: 'en',
+      capabilities: 'You can also search the web and read pages; schedule automations.'
+    });
+    assert.match(prompt, /You can also search the web and read pages/);
+    assert.doesNotMatch(prompt, /gated-live/);
+  });
 });
 
 describe('list_notes, snooze_reminder, and take_photo tools', () => {

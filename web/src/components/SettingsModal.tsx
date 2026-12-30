@@ -49,7 +49,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type TabId = 'runtime' | 'live' | 'lan' | 'memory' | 'mcp' | 'appearance';
+type TabId = 'runtime' | 'live' | 'lan' | 'workspace' | 'memory' | 'mcp' | 'appearance';
 
 function fmtBytes(n: number): string {
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
@@ -76,6 +76,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [errMsg, setErrMsg] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [pinSecondsLeft, setPinSecondsLeft] = useState<number | null>(null);
+  const [workspaceInput, setWorkspaceInput] = useState(settings.workspaceRoot ?? '');
+
+  useEffect(() => {
+    setWorkspaceInput(settings.workspaceRoot ?? '');
+  }, [settings.workspaceRoot]);
 
   useEffect(() => {
     const expiresAt = lan?.activePin?.expiresAt;
@@ -245,6 +250,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Phone Access
               </button>
             )}
+            <button
+              type="button"
+              className={`tab-btn${tab === 'workspace' ? ' active' : ''}`}
+              aria-current={tab === 'workspace' ? 'page' : undefined}
+              onClick={() => setTab('workspace')}
+            >
+              Workspace
+            </button>
             <button
               type="button"
               className={`tab-btn${tab === 'memory' ? ' active' : ''}`}
@@ -868,6 +881,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'workspace' && (
+              <div className="settings-section">
+                <h3>Workspace folder (Space)</h3>
+                <p className="muted-text">
+                  Optional folder the agent may read and edit with its confined file tools
+                  (<code>list_dir</code>, <code>read_file</code>, <code>search_files</code>,{' '}
+                  <code>write_file</code>, <code>edit_file</code>, <code>move_file</code>,{' '}
+                  <code>delete_file</code>). Leave empty to turn the tools off. Changes ask for
+                  confirmation where needed and keep undo checkpoints.
+                </p>
+                <label className="field-label" htmlFor="workspace-root-input">
+                  Folder path
+                </label>
+                <div className="inline-field">
+                  <input
+                    id="workspace-root-input"
+                    type="text"
+                    value={workspaceInput}
+                    placeholder="/path/to/your/project (or ~/project)"
+                    onChange={(e) => setWorkspaceInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void patch({ workspaceRoot: workspaceInput.trim() })}
+                  >
+                    Save
+                  </button>
+                </div>
+                <p className="muted-text">
+                  The folder is created if missing. Absolute paths (or paths starting with{' '}
+                  <code>~/</code>) only; the filesystem root is refused.
+                </p>
+                {settings.workspaceRoot && (
+                  <div className="workspace-current">
+                    <span className="muted-text">Active workspace</span>
+                    <code>{settings.workspaceRoot}</code>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => void patch({ workspaceRoot: '' })}
+                    >
+                      Turn off
+                    </button>
                   </div>
                 )}
               </div>

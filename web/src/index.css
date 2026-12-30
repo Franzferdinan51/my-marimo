@@ -1475,6 +1475,30 @@ dialog::backdrop {
   flex-wrap: wrap;
 }
 
+.inline-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.inline-field input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.workspace-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.workspace-current code {
+  overflow-wrap: anywhere;
+}
+
 .inline-grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2164,6 +2188,14 @@ button.agent-run-toggle:hover .agent-run-title {
   overflow-wrap: anywhere;
   max-height: 200px;
   overflow: auto;
+}
+
+.agent-step-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
 }
 
 .agent-result {

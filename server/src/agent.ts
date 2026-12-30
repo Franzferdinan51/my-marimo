@@ -6,6 +6,7 @@ import { allowToolAlways, type ApprovalScope, isToolAlwaysAllowed } from './appr
 import {
   formatTextToolPromptSection,
   parseTextToolCall,
+  toolNeedsConfirmation,
   type BuiltinToolContext,
   type UnifiedTool
 } from './tools.js';
@@ -403,7 +404,7 @@ export async function executeAgentRun(run: AgentRun, options: AgentLoopOptions):
     }
 
     if (
-      tool.requireConfirm &&
+      (await toolNeedsConfirmation(tool, call.arguments)) &&
       !options.autoApprove &&
       !(await options.isToolPreApproved?.(tool.name))
     ) {
@@ -413,7 +414,7 @@ export async function executeAgentRun(run: AgentRun, options: AgentLoopOptions):
         args: call.arguments,
         source: tool.source,
         ...(tool.serverName ? { serverName: tool.serverName } : {}),
-        reason: 'This tool is configured to require confirmation.',
+        reason: tool.approvalReason ?? 'This tool is configured to require confirmation.',
         assistantReply: reply
       };
       run.status = 'awaiting_approval';
