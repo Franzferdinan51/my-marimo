@@ -68,8 +68,9 @@ public class W {
   public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
 }
-"@; $fg=[W]::GetForegroundWindow(); Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowHandle -ne 0 } | ForEach-Object { $r=New-Object W+RECT; $ok=[W]::GetWindowRect($_.MainWindowHandle,[ref]$r); [pscustomobject]@{ id=$_.Id; process=$_.ProcessName; title=$_.MainWindowTitle; x=$(if($ok){$r.Left}else{$null}); y=$(if($ok){$r.Top}else{$null}); width=$(if($ok){$r.Right-$r.Left}else{$null}); height=$(if($ok){$r.Bottom-$r.Top}else{$null}); focused=($_.MainWindowHandle -eq $fg) } } | ConvertTo-Json -Compress`;
+"@; $fg=[W]::GetForegroundWindow(); Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowHandle -ne 0 -and -not [W]::IsIconic($_.MainWindowHandle) } | ForEach-Object { $r=New-Object W+RECT; $ok=[W]::GetWindowRect($_.MainWindowHandle,[ref]$r); [pscustomobject]@{ id=$_.Id; process=$_.ProcessName; title=$_.MainWindowTitle; x=$(if($ok){$r.Left}else{$null}); y=$(if($ok){$r.Top}else{$null}); width=$(if($ok){$r.Right-$r.Left}else{$null}); height=$(if($ok){$r.Bottom-$r.Top}else{$null}); focused=($_.MainWindowHandle -eq $fg) } } | ConvertTo-Json -Compress`;
     const result = await winPowerShell(script);
     if (result.code !== 0) return `Error: ${result.stderr || result.stdout}`.trim();
     return result.stdout.trim() || 'No visible windows.';
