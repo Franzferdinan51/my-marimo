@@ -4,9 +4,12 @@ import {
   completeOnboarding,
   getEnvCheck,
   getOmniStatus,
+  getPlugins,
+  setActiveBackend,
   updateSettings,
   type EnvCheckResult,
   type OmniStatus,
+  type PluginInfo,
   type PublicAppSettings,
   type RuntimeMode
 } from '../lib/api';
@@ -34,6 +37,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [env, setEnv] = useState<EnvCheckResult | null>(null);
   const [omni, setOmni] = useState<OmniStatus | null>(null);
   const [mode, setMode] = useState<RuntimeMode>(settings.runtimeMode);
+  const [backendPlugins, setBackendPlugins] = useState<PluginInfo[]>([]);
+  const [activeBackendId, setActiveBackendId] = useState('');
   const [gatewayUrl, setGatewayUrl] = useState(settings.omniGatewayUrl);
   const [engineUrl, setEngineUrl] = useState(settings.omniEngineUrl);
   const [apiKey, setApiKey] = useState('');
@@ -41,6 +46,29 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    void getPlugins()
+      .then((r) => {
+        setBackendPlugins(r.plugins.filter((p) => p.kind === 'backend'));
+        setActiveBackendId(r.activeBackend);
+      })
+      .catch(() => {
+        // No plugin API on this server: fall back to the mode cards alone.
+        setBackendPlugins([]);
+      });
+  }, [open ]);
+
+  const chooseBackend = async (id: string) => {
+    try {
+      const r = await setActiveBackend(id);
+      setBackendPlugins(r.plugins.filter((p) => p.kind === 'backend'));
+      setActiveBackendId(r.activeBackend);
+    } catch {
+      // Keep the current selection; the connection test below will surface issues.
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -220,6 +248,34 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
             {step === 2 && (
               <div className="modal-body">
+                {backendPlugins.length > 0 && (
+                  <>
+                    <p className="muted-text">Backend plugin:</p>
+                    <div className="mode-cards">
+                      {backendPlugins.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`mode-card${activeBackendId === p.id ? ' active' : ''}`}
+                          disabled={!p.enabled}
+                          onClick={() => void chooseBackend(p.id)}
+                        >
+                          <Server size={16} aria-hidden="true" />
+                          <span>
+                            <strong>{p.displayName}</strong>
+                            <small>
+                              {p.capabilities
+                                ? `${p.capabilities.duplexAudio ? 'Duplex audio' : 'Text turns'}${
+                                    p.capabilities.visionDuplex ? ' · Video' : ''
+                                  }`
+                                : 'Backend plugin'}
+                            </small>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
                 <p className="muted-text">Choose how My Marimo connects:</p>
                 <div className="mode-cards">
                   <button

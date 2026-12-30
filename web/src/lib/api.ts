@@ -73,6 +73,10 @@ export interface PublicAppSettings {
   notificationVolume: number;
   lanModeEnabled: boolean;
   lanPort: number;
+  /** Per-plugin settings slices, keyed by plugin id (see PLUGINS.md). */
+  plugins?: Record<string, Record<string, unknown>>;
+  /** Avatar renderer plugin id ('orb' is built in). */
+  avatarPluginId?: string;
   hasOmniApiKey: boolean;
   omniApiKeyPreview: string;
 }
@@ -119,6 +123,29 @@ export interface ManagedRuntimeStatus {
   activeSession?: ActiveOmniSessionInfo | null;
 }
 
+export interface BackendCapabilities {
+  textTurns: boolean;
+  duplexAudio: boolean;
+  visionDuplex: boolean;
+  functionCalling: 'native' | 'text' | 'none';
+  modelTts: boolean;
+  refAudioVoice: boolean;
+  inputAudio: { format: 'float32' | 'pcm16'; sampleRate: number };
+  outputAudioSampleRate: number;
+  maxContextTokens: number;
+}
+
+export interface PluginInfo {
+  id: string;
+  kind: 'backend' | 'tools' | 'avatar';
+  displayName: string;
+  version: string;
+  builtin: boolean;
+  enabled: boolean;
+  active: boolean;
+  capabilities?: BackendCapabilities;
+}
+
 export interface OmniStatus {
   connected: boolean;
   mode: RuntimeMode;
@@ -126,6 +153,9 @@ export interface OmniStatus {
   model: string;
   fcEnabled: boolean;
   activeSession: ActiveOmniSessionInfo | null;
+  /** Active backend plugin id and its capabilities (plugin-aware servers). */
+  backend?: string;
+  capabilities?: BackendCapabilities;
   error?: string;
   runtime: ManagedRuntimeStatus;
   modelPack: {
@@ -304,6 +334,13 @@ export interface McpConfig {
 // ── Calls ──────────────────────────────────────────────────────────────────
 
 export const getOmniStatus = () => requestJson<OmniStatus>('/api/omni/status');
+export const getPlugins = () =>
+  requestJson<{ plugins: PluginInfo[]; activeBackend: string }>('/api/plugins');
+export const setActiveBackend = (id: string) =>
+  requestJson<{ plugins: PluginInfo[]; activeBackend: string }>('/api/plugins/active-backend', {
+    method: 'POST',
+    body: JSON.stringify({ id })
+  });
 export const forceCloseOmniSession = () =>
   requestJson<{ ok: boolean; closed: boolean }>('/api/omni/session/force-close', { method: 'POST' });
 

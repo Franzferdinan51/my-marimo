@@ -19,6 +19,8 @@ import {
   getEnvCheck,
   getLanStatus,
   getMcpState,
+  getPlugins,
+  setActiveBackend,
   listVoices,
   refreshMcpState,
   revokeLanDevice,
@@ -34,6 +36,7 @@ import {
   type LanStatus,
   type McpServerStatus,
   type OmniStatus,
+  type PluginInfo,
   type PublicAppSettings,
   type RuntimeMode
 } from '../lib/api';
@@ -71,6 +74,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [env, setEnv] = useState<EnvCheckResult | null>(null);
   const [lan, setLan] = useState<LanStatus | null>(null);
   const [mcpStatuses, setMcpStatuses] = useState<McpServerStatus[]>([]);
+  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
+  const [activeBackendId, setActiveBackendId] = useState('');
   const [voices, setVoices] = useState<string[]>([]);
   const [busyMsg, setBusyMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
@@ -115,6 +120,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!open) return null;
 
+  const backendPlugins = plugins.filter((p) => p.kind === 'backend');
+  const activePlugin =
+    backendPlugins.find((p) => p.id === activeBackendId) ?? backendPlugins.find((p) => p.active);
+  const capabilitySummary = activePlugin?.capabilities
+    ? [
+        activePlugin.capabilities.duplexAudio ? 'Duplex audio' : 'Text turns',
+        activePlugin.capabilities.visionDuplex ? 'Video' : 'No video',
+        activePlugin.capabilities.functionCalling === 'native'
+          ? 'Native tools'
+          : activePlugin.capabilities.functionCalling === 'text'
+            ? 'Text-prompt tools'
+            : 'No tools',
+        activePlugin.capabilities.modelTts ? 'Model voice' : 'No model voice'
+      ].join(' · ')
+    : '';
+
   const patch = async (partial: Parameters<typeof updateSettings>[0]) => {
     setErrMsg('');
     try {
@@ -123,6 +144,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onRefreshStatus();
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'Could not save settings.');
+    }
+  };
+
+  useEffect(() => {
+    if (!open || isLanClient) return;
+    let cancelled = false;
+    void getPlugins()
+      .then((r) => {
+        if (!cancelled) {
+          setPlugins(r.plugins);
+          setActiveBackendId(r.activeBackend);
+        }
+      })
+      .catch(() => {
+        // Older server without the plugin API: the picker just stays empty.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isLanClient ]);
+
+  const handleChooseBackend = async (id: string) => {
+    setErrMsg('');
+    setBusyMsg('Switching backend plugin…');
+    try {
+      const r = await setActiveBackend(id);
+      setPlugins(r.plugins);
+      setActiveBackendId(r.activeBackend);
+      onRefreshStatus();
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Failed to switch backend.');
+    } finally {
+      setBusyMsg('');
     }
   };
 
@@ -277,6 +331,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {tab === 'runtime' && !isLanClient && (
               <div className="settings-section">
+                {backendPlugins.length > 0 && (
+                  <div>
+                    <h3>Backend Plugin</h3>
+                    <p className="muted-text">
+                      The connector that runs your live sessions. The connection modes below
+                      configure the selected plugin.
+                    </p>
+                    <div className="segmented" role="group" aria-label="Backend plugin">
+                      {backendPlugins.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={activePlugin?.id === p.id ? 'is-active' : ''}
+                          disabled={!p.enabled}
+                          onClick={() => void handleChooseBackend(p.id)}
+                        >
+                          {p.displayName}
+                        </button>
+                      ))}
+                    </div>
+                    {capabilitySummary && <p className="muted-text">{capabilitySummary}</p>}
+                  </div>
+                )}
                 <h3>Connection Mode</h3>
                 <p className="muted-text">
                   All three modes connect to an OpenBMB <strong>MiniCPM-o 5.5</strong> backend (or a gateway using its <code>/v1/realtime</code> protocol).

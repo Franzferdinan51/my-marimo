@@ -1,11 +1,11 @@
 // Typed WebSocket client for My Marimo's /ws/omni bridge.
-import { getOmniWsUrl } from './api';
+import { getOmniWsUrl, type BackendCapabilities } from './api';
 
 export interface ToolConfirmRequest {
   toolCallId: string;
   toolName: string;
   serverName?: string;
-  source?: 'builtin' | 'mcp';
+  source?: 'builtin' | 'mcp' | 'plugin';
   arguments: Record<string, unknown>;
 }
 
@@ -17,7 +17,14 @@ export interface PhotoSavedEvent {
 }
 
 export interface OmniClientCallbacks {
-  onSessionCreated?: (info: { sessionId: string; chatId: string; modality: 'audio' | 'omni'; fcEnabled: boolean }) => void;
+  onSessionCreated?: (info: {
+    sessionId: string;
+    chatId: string;
+    modality: 'audio' | 'omni';
+    fcEnabled: boolean;
+    backend?: string;
+    capabilities?: BackendCapabilities;
+  }) => void;
   onTextDelta?: (text: string, responseId?: string) => void;
   onAudioDelta?: (audioBase64: string, sampleRate?: number) => void;
   onListen?: () => void;
@@ -154,7 +161,11 @@ export class OmniRealtimeClient {
         sessionId: String(event.session_id ?? ''),
         chatId: String(event.chat_id ?? ''),
         modality: event.marimo_modality === 'omni' ? 'omni' : 'audio',
-        fcEnabled: Boolean(event.marimo_fc_enabled)
+        fcEnabled: Boolean(event.marimo_fc_enabled),
+        ...(typeof event.marimo_backend === 'string' ? { backend: event.marimo_backend } : {}),
+        ...(event.marimo_capabilities && typeof event.marimo_capabilities === 'object'
+          ? { capabilities: event.marimo_capabilities as BackendCapabilities }
+          : {})
       });
       return;
     }

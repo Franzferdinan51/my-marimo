@@ -29,6 +29,7 @@ import {
   reflectChat,
   searchChats,
   sendTextChat,
+  type BackendCapabilities,
   type ChatThreadSummary,
   type OmniStatus,
   type PublicAppSettings,
@@ -40,7 +41,8 @@ import { playConnectChime, unlockAudio } from '../lib/alerts';
 import { OmniAudioCapture, OmniAudioPlayer } from '../lib/omniAudio';
 import { OmniRealtimeClient, type PhotoSavedEvent, type ToolConfirmRequest } from '../lib/omniClient';
 import { OmniVideoCapture, type CameraFacing, type VisionSource } from '../lib/omniVideo';
-import { MarimoOrb, type MarimoOrbState } from './MarimoOrb';
+import { type MarimoOrbState } from './MarimoOrb';
+import { getAvatar } from '../lib/avatar';
 import { ModalDialog } from './ModalDialog';
 import { SessionsDrawer } from './SessionsDrawer';
 
@@ -85,6 +87,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   onReflectionDone
 }) => {
   const [liveState, setLiveState] = useState<'idle' | 'connecting' | 'active'>('idle');
+  const [sessionCapabilities, setSessionCapabilities] = useState<BackendCapabilities | null>(null);
   const [switchingVision, setSwitchingVision] = useState(false);
   const [muted, setMuted] = useState(false);
   const [visionSource, setVisionSource] = useState<VisionSource>('off');
@@ -339,15 +342,19 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       void unlockAudio();
     }
 
-    const desiredVision: VisionSource =
+    const capabilities = sessionCapabilities ?? omniStatus?.capabilities ?? null;
+    const visionSupported = capabilities?.visionDuplex !== false;
+    const wantedVision: VisionSource =
       options.forceVision ??
       (visionSource !== 'off' ? visionSource : settings.omniVisionEnabled ? 'camera' : 'off');
+    const desiredVision: VisionSource = visionSupported ? wantedVision : 'off';
     const modality: 'audio' | 'omni' = desiredVision === 'off' ? 'audio' : 'omni';
     activeModalityRef.current = modality;
 
     const client = new OmniRealtimeClient({
-      onSessionCreated: ({ chatId }) => {
+      onSessionCreated: ({ chatId, capabilities: createdCapabilities }) => {
         if (chatId) setActiveChatId(chatId);
+        if (createdCapabilities) setSessionCapabilities(createdCapabilities);
         setLiveState('active');
         setSwitchingVision(false);
         setIsThinking(false);
@@ -510,6 +517,12 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   };
 
   const switchVision = async (nextSource: VisionSource, nextFacing = facing) => {
+    const visionSupported =
+      (sessionCapabilities ?? omniStatus?.capabilities)?.visionDuplex !== false;
+    if (nextSource !== 'off' && !visionSupported) {
+      setStatusError('The active backend does not support video in live sessions.');
+      return;
+    }
     const pop = visionPopoverRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null;
     try {
       pop?.hidePopover?.();
@@ -629,6 +642,9 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   };
 
   const connected = Boolean(omniStatus?.connected);
+  const AvatarRenderer = getAvatar(settings.avatarPluginId);
+  const visionSupported =
+    (sessionCapabilities ?? omniStatus?.capabilities)?.visionDuplex !== false;
   const orbState: MarimoOrbState =
     liveState === 'connecting'
       ? 'connecting'
@@ -767,7 +783,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         <div className="presence-wrap">
           <div className="orb-area">
             <div className="orb-anchor">
-              <MarimoOrb
+              <AvatarRenderer
                 state={orbState}
                 inputLevel={inputLevel}
                 outputLevel={outputLevel}
@@ -1032,7 +1048,8 @@ export const LiveStage: React.FC<LiveStageProps> = ({
               type="button"
               className={`dock-btn${visionSource !== 'off' ? ' is-active' : ''}`}
               aria-label="Camera and screen options"
-              title="Camera / screen"
+              title={visionSupported ? 'Camera / screen' : 'Video is not supported by the active backend'}
+              disabled={!visionSupported}
               popoverTarget="vision-action-panel"
             >
               {visionSource === 'screen' ? <MonitorUp size={19} /> : <Camera size={19} />}
