@@ -116,7 +116,7 @@ export class OmniVideoCapture {
             this.facing = facing;
           }
         } catch {
-          // Keep the usable initial stream; the full capability scan below will try devices.
+          // Keep the usable initial stream on failure.
         }
       }
     }

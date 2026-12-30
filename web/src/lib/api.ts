@@ -212,6 +212,7 @@ export interface LanStatus {
   configuredEnabled: boolean;
   port: number;
   urls: string[];
+  tailscaleServe?: { enabled: boolean; url: string | null; target: string | null };
   activePin: { pin: string; expiresAt: string } | null;
   devices: Array<{ id: string; name: string; createdAt: string; lastSeenAt: string }>;
 }

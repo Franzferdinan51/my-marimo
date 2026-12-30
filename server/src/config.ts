@@ -289,7 +289,7 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
         : DEFAULT_SETTINGS.omniStartMuted,
     omniInputDeviceId:
       typeof raw.omniInputDeviceId === 'string' &&
-      /^[A-Za-z0-9_.:+-]{0,256}$/.test(raw.omniInputDeviceId.trim())
+      /^[A-Za-z0-9_.:+\/=%-]{0,512}$/.test(raw.omniInputDeviceId.trim())
         ? raw.omniInputDeviceId.trim()
         : '',
     omniUseTts:

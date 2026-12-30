@@ -449,7 +449,16 @@ async function readServe443Target(): Promise<string | null> {
 }
 
 function serveTargetsPort(target: string | null, port: number): boolean {
-  return Boolean(target && (target.includes(`127.0.0.1:${port}`) || target.includes(`localhost:${port}`)));
+  if (!target) return false;
+  try {
+    const url = new URL(target);
+    return (
+      (url.hostname === '127.0.0.1' || url.hostname === 'localhost') &&
+      url.port === String(port)
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function getTailscaleServeInfo(port: number): Promise<TailscaleServeInfo> {
@@ -472,8 +481,12 @@ export async function ensureTailscaleServe(port: number): Promise<TailscaleServe
     try {
       const marker = JSON.parse(await fs.readFile(TAILSCALE_SERVE_MARKER_PATH, 'utf8')) as {
         hostname?: string;
+        target?: string;
       };
-      owned = marker.hostname === hostname;
+      // Only take over an existing :443 handler if it is still exactly the
+      // target we previously pointed there. A different handler means someone
+      // else now owns :443 and must not be overwritten using a stale marker.
+      owned = marker.hostname === hostname && marker.target === existing;
     } catch {
       owned = false;
     }
