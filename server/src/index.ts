@@ -77,6 +77,7 @@ import {
   runEnvCheck,
   type ModelProviderId
 } from './runtime.js';
+import { scheduleSelfRestart } from './restart.js';
 import {
   formatMcpRoutingSection,
   formatTextToolPromptSection,
@@ -253,13 +254,15 @@ const agentRunner = new AgentRunner({
     return getActiveTools(mcpManager, mcpConfig, {
       ...(context ?? {}),
       ...(workspaceRoot ? { workspaceRoot } : {}),
-      ...(settings.agentShellEnabled ? { workspaceShellEnabled: true } : {})
+      ...(settings.agentShellEnabled ? { workspaceShellEnabled: true } : {}),
+      ...(settings.agentComputerUseEnabled ? { computerUseEnabled: true } : {})
     });
   },
   buildSystemPrompt: (tools, options) => buildAgentPromptForTools(tools, options),
   buildAnswerSystemPrompt: () => buildAgentAnswerPrompt(),
   maxSteps: AGENT_MAX_STEPS,
   getMaxSteps: async () => (await loadSettings()).agentMaxSteps,
+  isAutonomousMode: async () => (await loadSettings()).agentAutonomousMode,
   timeoutMs: 60_000
 });
 
@@ -324,6 +327,19 @@ app.use(async (req, res, next) => {
 
 // ── Health & Omni Status ───────────────────────────────────────────────────
 
+app.post('/api/admin/restart', (req, res) => {
+  if (isLanRequest(req)) {
+    res.status(403).json({ error: 'Restart is only available on this host.' });
+    return;
+  }
+  try {
+    const info = scheduleSelfRestart();
+    res.json({ ok: true, ...info });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 app.get('/api/health', async (_req, res) => {
   const [mcpConfig, settings] = await Promise.all([loadEffectiveMcpConfig(), loadSettings()]);
   const workspaceRoot = configuredWorkspaceRoot(settings.workspaceRoot);
@@ -332,8 +348,12 @@ app.get('/api/health', async (_req, res) => {
         mcpManager,
         mcpConfig,
         workspaceRoot
-          ? { workspaceRoot, workspaceShellEnabled: settings.agentShellEnabled }
-          : undefined
+          ? {
+              workspaceRoot,
+              workspaceShellEnabled: settings.agentShellEnabled,
+              computerUseEnabled: settings.agentComputerUseEnabled
+            }
+          : { computerUseEnabled: settings.agentComputerUseEnabled }
       )
     : [];
   const corePromptTokens = await estimateCorePromptTokens();
@@ -634,6 +654,8 @@ function redactLanSettings(publicSettings: ReturnType<typeof toPublicSettings>) 
     workspaceRoot: _workspaceRoot,
     agentMaxSteps: _agentMaxSteps,
     agentShellEnabled: _agentShellEnabled,
+    agentComputerUseEnabled: _agentComputerUseEnabled,
+    agentAutonomousMode: _agentAutonomousMode,
     ...lanSettings
   } = publicSettings;
   return lanSettings;
@@ -660,6 +682,8 @@ app.put('/api/settings', async (req, res) => {
       delete incoming.workspaceRoot;
       delete incoming.agentMaxSteps;
       delete incoming.agentShellEnabled;
+      delete incoming.agentComputerUseEnabled;
+      delete incoming.agentAutonomousMode;
     }
     if (incoming.workspaceRoot !== undefined) {
       if (typeof incoming.workspaceRoot !== 'string') {
@@ -1315,8 +1339,12 @@ app.post('/api/chat/text', async (req, res) => {
           mcpManager,
           mcpConfig,
           workspaceRoot
-            ? { workspaceRoot, workspaceShellEnabled: settings.agentShellEnabled }
-            : undefined
+            ? {
+                workspaceRoot,
+                workspaceShellEnabled: settings.agentShellEnabled,
+                computerUseEnabled: settings.agentComputerUseEnabled
+              }
+            : { computerUseEnabled: settings.agentComputerUseEnabled }
         )
       : [];
     const mcpSection = settings.omniFcEnabled

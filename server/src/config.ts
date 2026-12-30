@@ -75,6 +75,10 @@ export interface AppSettings {
   workspaceRoot: string;
   /** Allow the approval-gated run_command shell tool inside the workspace. */
   agentShellEnabled: boolean;
+  /** Allow the approval-gated computer_use desktop tool. */
+  agentComputerUseEnabled: boolean;
+  /** Skip approval prompts for agent runs and automations (unattended mode). */
+  agentAutonomousMode: boolean;
   uiAccent: UiAccent;
   uiFontScale: UiFontScale;
   uiReducedMotion: boolean;
@@ -140,6 +144,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   agentMaxSteps: 8,
   workspaceRoot: '',
   agentShellEnabled: false,
+  agentComputerUseEnabled: false,
+  agentAutonomousMode: false,
   uiAccent: 'moss',
   uiFontScale: 'default',
   uiReducedMotion: false,
@@ -332,6 +338,14 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
       typeof raw.agentShellEnabled === 'boolean'
         ? raw.agentShellEnabled
         : DEFAULT_SETTINGS.agentShellEnabled,
+    agentComputerUseEnabled:
+      typeof raw.agentComputerUseEnabled === 'boolean'
+        ? raw.agentComputerUseEnabled
+        : DEFAULT_SETTINGS.agentComputerUseEnabled,
+    agentAutonomousMode:
+      typeof raw.agentAutonomousMode === 'boolean'
+        ? raw.agentAutonomousMode
+        : DEFAULT_SETTINGS.agentAutonomousMode,
     uiAccent: sanitizeUiAccent(raw.uiAccent),
     uiFontScale: sanitizeUiFontScale(raw.uiFontScale),
     uiReducedMotion:

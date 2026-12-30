@@ -265,7 +265,8 @@ const WORKSPACE_FILE_TOOLS = new Set([
   'edit_file',
   'move_file',
   'delete_file',
-  'run_command'
+  'run_command',
+  'computer_use'
 ]);
 
 export interface AgentLoopOptions {
@@ -581,6 +582,8 @@ export interface AgentRunnerDeps {
   maxSteps?: number;
   /** Dynamic per-run step budget; takes precedence over maxSteps when set. */
   getMaxSteps?: () => number | Promise<number>;
+  /** When true, skip approval prompts for tool calls (unattended self-work mode). */
+  isAutonomousMode?: () => boolean | Promise<boolean>;
   timeoutMs?: number;
   autoApprove?: boolean;
 }
@@ -670,6 +673,9 @@ export class AgentRunner {
     const maxSteps = this.deps.getMaxSteps
       ? await this.deps.getMaxSteps()
       : (this.deps.maxSteps ?? DEFAULT_AGENT_MAX_STEPS);
+    const autonomous = this.deps.isAutonomousMode
+      ? await Promise.resolve(this.deps.isAutonomousMode()).catch(() => false)
+      : false;
     return {
       tools,
       systemPrompt,
@@ -677,13 +683,14 @@ export class AgentRunner {
       runTextTurn: this.deps.runTextTurn,
       maxSteps,
       timeoutMs: this.deps.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
-      autoApprove: this.deps.autoApprove ?? false,
+      autoApprove: autonomous || (this.deps.autoApprove ?? false),
       isToolPreApproved: async (toolName) =>
-        this.sessionApproved.has(toolName) || (await isToolAlwaysAllowed(toolName)),
+        autonomous || this.sessionApproved.has(toolName) || (await isToolAlwaysAllowed(toolName)),
       isToolSessionApproved: (toolName) =>
-        WORKSPACE_FILE_TOOLS.has(toolName)
+        autonomous ||
+        (WORKSPACE_FILE_TOOLS.has(toolName)
           ? Boolean(runId && this.workspaceRunApprovals.get(runId)?.has(toolName))
-          : this.sessionApproved.has(toolName),
+          : this.sessionApproved.has(toolName)),
       onProgress: async (updated) => {
         const latest = await getAgentRun(updated.id).catch(() => null);
         if (latest?.cancelRequested) updated.cancelRequested = true;
@@ -738,7 +745,7 @@ export class AgentRunner {
         if (scope === 'always') {
           if (WORKSPACE_FILE_TOOLS.has(run.pendingApproval.toolName)) {
             throw new Error(
-              'Always allow is not available for workspace file or shell tools; choose Session or Once.'
+              'Always allow is not available for workspace file, shell, or computer tools; choose Session or Once.'
             );
           }
           await allowToolAlways(run.pendingApproval.toolName);

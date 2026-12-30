@@ -21,11 +21,13 @@ import {
   setReminderCompleted,
   type RemoveEntryResult
 } from './memory.js';
-import { AGENT_RUNS_DIR, type McpConfig } from './config.js';
+import { AGENT_RUNS_DIR, VOICES_DIR, loadSettings, saveSettings, type McpConfig } from './config.js';
 import type { McpManager, McpServerStatus } from './mcp.js';
 import { snoozeReminder } from './reminders.js';
 import { listSkills, loadSkillByName } from './skills.js';
 import { getExtraBuiltinTools } from './builtin-extra-tools.js';
+import { getComputerTools } from './computer.js';
+import { scheduleSelfRestart } from './restart.js';
 import { getWorkspaceTools } from './workspace.js';
 
 export interface CapturedPhotoInfo {
@@ -46,6 +48,8 @@ export interface BuiltinToolContext {
   workspaceRoot?: string;
   /** Expose the approval-gated run_command shell tool (only with a workspace). */
   workspaceShellEnabled?: boolean;
+  /** Expose the approval-gated computer_use desktop tool. */
+  computerUseEnabled?: boolean;
 }
 
 export interface UnifiedTool {
@@ -593,7 +597,77 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
         return `# Skill: ${skill.name}\n\n${skill.body}`;
       }
     },
+    {
+      name: 'restart_app',
+      displayName: 'restart_app',
+      description:
+        'Restart the My Marimo server process so code or build changes take effect. The current run is interrupted; the server comes back a few seconds later on the same port.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      source: 'builtin',
+      requireConfirm: true,
+      approvalReason: 'Restarting the server briefly disconnects all clients and ends the current run.',
+      execute: async () => {
+        try {
+          const { logPath } = scheduleSelfRestart();
+          return `Restart scheduled. The server will come back in a few seconds; logs append to ${logPath}.`;
+        } catch (err) {
+          return `Error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+    },
+    {
+      name: 'list_voices',
+      displayName: 'list_voices',
+      description: 'List available reference voice (.wav) files for the live assistant.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async () => {
+        try {
+          const current = await loadSettings();
+          const files = (await fs.readdir(VOICES_DIR)).filter((name) => name.toLowerCase().endsWith('.wav'));
+          if (files.length === 0) return `No custom voice files installed. Current voice: ${current.omniVoiceFile || 'default'}.`;
+          return `Current voice: ${current.omniVoiceFile || 'default'}\nAvailable: ${files.join(', ')}`;
+        } catch {
+          return 'Error: could not list voices.';
+        }
+      }
+    },
+    {
+      name: 'set_voice',
+      displayName: 'set_voice',
+      description:
+        'Change the live assistant voice to an installed reference voice (.wav from list_voices), or reset to the default voice with an empty string. Takes effect on the next voice call.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          voice: { type: 'string', description: 'Voice .wav filename, or empty string for the default voice.' }
+        },
+        required: ['voice'],
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const requested = typeof args.voice === 'string' ? args.voice.trim() : '';
+        if (requested !== '') {
+          if (!/^[A-Za-z0-9_.-]+\.wav$/i.test(requested) || requested.includes('..')) {
+            return 'Error: voice must be a .wav filename from list_voices.';
+          }
+          try {
+            await fs.access(path.join(VOICES_DIR, requested));
+          } catch {
+            return `Error: voice "${requested}" was not found. Use list_voices to see installed voices.`;
+          }
+        }
+        const saved = await saveSettings({ omniVoiceFile: requested });
+        return saved.omniVoiceFile
+          ? `Voice set to ${saved.omniVoiceFile}. It will be used on the next voice call.`
+          : 'Voice reset to the default MiniCPM-o voice for the next call.';
+      }
+    },
     ...getExtraBuiltinTools(runSubagent),
+    ...(context?.computerUseEnabled ? getComputerTools() : []),
     ...(context?.workspaceRoot
       ? getWorkspaceTools(context.workspaceRoot, { shellEnabled: context.workspaceShellEnabled })
       : [])

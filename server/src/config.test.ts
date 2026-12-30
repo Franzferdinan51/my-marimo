@@ -20,6 +20,8 @@ test('sanitizes appearance settings into supported values', () => {
   assert.equal(sanitized.chatShowCaptions, false);
   assert.equal(sanitized.omniCameraFacing, DEFAULT_SETTINGS.omniCameraFacing);
   assert.equal(sanitized.reminderPollSeconds, 60);
+  assert.equal(sanitized.agentComputerUseEnabled, false);
+  assert.equal(sanitized.agentAutonomousMode, false);
 });
 
 test('accepts valid appearance choices and clamps reminder polling floor', () => {
@@ -38,4 +40,15 @@ test('accepts valid appearance choices and clamps reminder polling floor', () =>
   assert.equal(sanitized.chatShowCaptions, true);
   assert.equal(sanitized.omniCameraFacing, 'environment');
   assert.equal(sanitized.reminderPollSeconds, 5);
+});
+
+test('accepts opt-in computer use and unattended agent mode', () => {
+  const sanitized = sanitizeSettings({
+    agentShellEnabled: true,
+    agentComputerUseEnabled: true,
+    agentAutonomousMode: true
+  });
+  assert.equal(sanitized.agentShellEnabled, true);
+  assert.equal(sanitized.agentComputerUseEnabled, true);
+  assert.equal(sanitized.agentAutonomousMode, true);
 });

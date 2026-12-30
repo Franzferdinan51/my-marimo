@@ -1099,6 +1099,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => void patch({ agentShellEnabled: e.target.checked })}
                   />
                 </label>
+                <label className="toggle-row">
+                  <div>
+                    <strong>Allow computer use</strong>
+                    <span className="muted-text">
+                      Adds the <code>computer_use</code> tool for screenshots, listing windows, launching apps/URLs, moving/clicking/scrolling, and typing keys. Every action asks for approval unless unattended mode is on. Host-only.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.agentComputerUseEnabled)}
+                    onChange={(e) => void patch({ agentComputerUseEnabled: e.target.checked })}
+                  />
+                </label>
+                <label className="toggle-row">
+                  <div>
+                    <strong>Unattended mode (skip approvals)</strong>
+                    <span className="muted-text">
+                      Agent runs and scheduled automations execute shell, file, and computer tools without pausing for approval. Use only on this trusted host; it can change files and control the desktop unattended. Host-only.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.agentAutonomousMode)}
+                    onChange={(e) => void patch({ agentAutonomousMode: e.target.checked })}
+                  />
+                </label>
                 <div className="field-stack">
                   <label className="field-label" htmlFor="st-agent-steps">
                     Max model steps per agent run

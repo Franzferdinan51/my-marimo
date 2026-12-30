@@ -88,6 +88,8 @@ export interface PublicAppSettings {
   agentMaxSteps: number;
   workspaceRoot: string;
   agentShellEnabled: boolean;
+  agentComputerUseEnabled: boolean;
+  agentAutonomousMode: boolean;
   uiAccent: 'moss' | 'amber' | 'ocean' | 'rose';
   uiFontScale: 'compact' | 'default' | 'large';
   uiReducedMotion: boolean;

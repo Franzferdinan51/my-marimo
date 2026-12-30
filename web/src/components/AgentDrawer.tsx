@@ -64,7 +64,8 @@ const WORKSPACE_FILE_TOOLS = new Set([
   'edit_file',
   'move_file',
   'delete_file',
-  'run_command'
+  'run_command',
+  'computer_use'
 ]);
 
 type AgentTab = 'runs' | 'skills' | 'automations' | 'plugins';
