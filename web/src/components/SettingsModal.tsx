@@ -17,6 +17,7 @@ import {
   cancelModelDownload,
   deleteVoiceFile,
   getEnvCheck,
+  getAppInfo,
   getLanStatus,
   getMcpState,
   listVoices,
@@ -78,6 +79,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [errMsg, setErrMsg] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [pinSecondsLeft, setPinSecondsLeft] = useState<number | null>(null);
+  const [appInfo, setAppInfo] = useState<{ version?: string; bundle?: string } | null>(null);
 
   useEffect(() => {
     setWorkspaceInput(settings.workspaceRoot ?? '');
@@ -109,6 +111,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!open) return;
     setErrMsg('');
     setBusyMsg('');
+    void getAppInfo().then(setAppInfo).catch(() => {});
     void getMcpState()
       .then((res) => {
         setMcpStatuses(res.statuses);
@@ -218,7 +221,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="modal-header">
           <div>
             <h2 id="settings-dialog-title">Settings</h2>
-            <p className="muted-text">My Marimo · MiniCPM-o 5.5 Assistant</p>
+            <p className="muted-text">
+              My Marimo · MiniCPM-o 5.5 Assistant
+              {appInfo?.version ? ` · v${appInfo.version}` : ''}
+              {appInfo?.bundle ? ` · ${appInfo.bundle}` : ''}
+            </p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close settings">
             <X size={18} />

@@ -133,6 +133,24 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WEB_DIST_DIR = path.resolve(__dirname, '../../web/dist');
+const APP_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(WEB_DIST_DIR, '../../package.json'), 'utf8')) as { version?: string };
+    return pkg.version ?? '';
+  } catch {
+    return '';
+  }
+})();
+
+function currentWebBundle(): string {
+  try {
+    const html = fs.readFileSync(path.join(WEB_DIST_DIR, 'index.html'), 'utf8');
+    const match = html.match(/assets\/index-[A-Za-z0-9_-]+\.js/);
+    return match ? match[0].replace('assets/', '') : '';
+  } catch {
+    return '';
+  }
+}
 
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3456);
@@ -318,6 +336,8 @@ app.get('/api/health', async (_req, res) => {
     ok: true,
     service: 'my-marimo',
     edition: 'minicpm-o-5.5',
+    version: APP_VERSION,
+    bundle: currentWebBundle(),
     fcEnabled: settings.omniFcEnabled,
     activeToolCount: activeTools.length,
     promptOverheadTokens: corePromptTokens + Math.ceil(toolsChars / 4),

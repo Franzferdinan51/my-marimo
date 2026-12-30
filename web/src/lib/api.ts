@@ -42,6 +42,17 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export type RuntimeMode = 'managed' | 'external-engine' | 'external-gateway';
+
+export interface AppInfo {
+  ok: boolean;
+  service?: string;
+  version?: string;
+  bundle?: string;
+}
+
+export function getAppInfo(): Promise<AppInfo> {
+  return requestJson<AppInfo>('/api/health');
+}
 export type NotificationSound = 'chime' | 'bell' | 'soft-ping' | 'none';
 export type GrowthFeedbackMode = 'review' | 'auto-summary' | 'quiet';
 export type ReflectionDetailLevel = 'concise' | 'detailed';
