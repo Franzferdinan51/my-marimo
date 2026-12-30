@@ -120,6 +120,9 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   const [reflecting, setReflecting] = useState(false);
 
   const clientRef = useRef<OmniRealtimeClient | null>(null);
+  const callSeqRef = useRef(0);
+  const startingRef = useRef(false);
+  const visionOffByUserRef = useRef(false);
   const micRef = useRef<OmniAudioCapture | null>(null);
   const playerRef = useRef<OmniAudioPlayer | null>(null);
   const videoRef = useRef<OmniVideoCapture | null>(null);
@@ -234,6 +237,11 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   }, [settings.omniCameraFacing, visionSource]);
 
   useEffect(() => {
+    // Re-enabling vision in Settings should take effect on the next call.
+    visionOffByUserRef.current = false;
+  }, [settings.omniVisionEnabled]);
+
+  useEffect(() => {
     const el = previewElRef.current;
     if (!el) return;
     el.srcObject = videoStream;
@@ -273,10 +281,15 @@ export const LiveStage: React.FC<LiveStageProps> = ({
     reason = 'client_closed',
     options: { keepVideo?: boolean; keepMute?: boolean } = {}
   ) => {
+    // Invalidate this call's callbacks before closing so a late socket close
+    // cannot tear down the next call started while switching vision.
+    callSeqRef.current += 1;
+    startingRef.current = false;
     clientRef.current?.close(reason);
     clientRef.current = null;
     stopAllMedia({ keepVideo: options.keepVideo });
     setLiveState('idle');
+    setSwitchingVision(false);
     if (!options.keepMute) {
       setMuted(false);
     }
@@ -295,7 +308,8 @@ export const LiveStage: React.FC<LiveStageProps> = ({
 
   const acquireVideo = async (
     source: VisionSource,
-    nextFacing: CameraFacing
+    nextFacing: CameraFacing,
+    isCancelled?: () => boolean
   ): Promise<MediaStream | null> => {
     stopVideoOnly();
     if (source === 'off') {
@@ -315,6 +329,10 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         }
       }
     });
+    if (isCancelled?.()) {
+      videoCap.stop();
+      return null;
+    }
     videoRef.current = videoCap;
     setFacing(videoCap.getFacing());
     setVisionSource(source);
@@ -330,6 +348,13 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       preserveMute?: boolean;
     } = {}
   ) => {
+    // Ignore double-taps while a previous start is still inside permission
+    // prompts; otherwise iOS can prompt repeatedly and stack two sessions.
+    if (startingRef.current) return;
+    startingRef.current = true;
+    const seq = ++callSeqRef.current;
+    const isCurrent = () => callSeqRef.current === seq;
+
     setStatusError('');
     setBusyConflict(false);
     setLiveState('connecting');
@@ -358,13 +383,18 @@ export const LiveStage: React.FC<LiveStageProps> = ({
 
     const desiredVision: VisionSource =
       options.forceVision ??
-      (visionSource !== 'off' ? visionSource : settings.omniVisionEnabled ? 'camera' : 'off');
+      (visionSource !== 'off'
+        ? visionSource
+        : settings.omniVisionEnabled && !visionOffByUserRef.current
+          ? 'camera'
+          : 'off');
     const modality: 'audio' | 'omni' = desiredVision === 'off' ? 'audio' : 'omni';
     let effectiveModality: 'audio' | 'omni' = modality;
     activeModalityRef.current = modality;
 
     const client = new OmniRealtimeClient({
       onSessionCreated: ({ chatId }) => {
+        if (!isCurrent()) return;
         if (chatId) setActiveChatId(chatId);
         setLiveState('active');
         setSwitchingVision(false);
@@ -376,6 +406,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         }
       },
       onTextDelta: (text) => {
+        if (!isCurrent()) return;
         clearCaptionHoldTimer();
         setCaptionPhase('streaming');
         if (!draftAssistantRef.current) {
@@ -402,15 +433,18 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         setIsThinking(false);
       },
       onAudioDelta: (audioB64, sampleRate) => {
+        if (!isCurrent()) return;
         player.enqueueBase64Pcm(audioB64, sampleRate ?? 24_000);
         setIsThinking(false);
       },
       onListen: () => {
+        if (!isCurrent()) return;
         // Turn boundary: let any already-scheduled TTS finish playing cleanly (do NOT flush!).
         player.endTurn();
         setIsSpeaking(false);
       },
       onResponseDone: (finalText) => {
+        if (!isCurrent()) return;
         player.endTurn();
         const trimmedFinal = finalText.trim();
         const prefix = joinedPrefixRef.current;
@@ -445,12 +479,17 @@ export const LiveStage: React.FC<LiveStageProps> = ({
           }
         }
       },
-      onToolConfirmRequest: (req) => setToolConfirm(req),
+      onToolConfirmRequest: (req) => {
+        if (!isCurrent()) return;
+        setToolConfirm(req);
+      },
       onPhotoRequest: (requestId) => {
+        if (!isCurrent()) return;
         const snapshot = videoRef.current?.captureSnapshot() ?? null;
         client.sendPhotoResponse(requestId, snapshot);
       },
       onPhotoSaved: (info) => {
+        if (!isCurrent()) return;
         setSavedPhotoToast(info);
         if (photoToastTimerRef.current !== null) {
           window.clearTimeout(photoToastTimerRef.current);
@@ -461,17 +500,23 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         }, 4500);
       },
       onError: (code, msg) => {
+        if (!isCurrent()) return;
         if (code === 'session_busy') {
           setBusyConflict(true);
         } else {
           setStatusError(msg);
         }
         stopAllMedia();
+        setVisionSource('off');
+        setSwitchingVision(false);
         setLiveState('idle');
         setMuted(false);
       },
       onClosed: (_reason, chatId) => {
+        if (!isCurrent()) return;
         stopAllMedia();
+        setVisionSource('off');
+        setSwitchingVision(false);
         setLiveState('idle');
         setMuted(false);
         if (chatId) setActiveChatId(chatId);
@@ -502,16 +547,22 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       mic.setMuted(startMuted);
       setMuted(startMuted);
       await mic.start();
+      if (!isCurrent()) {
+        mic.stop();
+        return;
+      }
       micRef.current = mic;
 
       if (desiredVision !== 'off' && (!options.reuseExistingVideo || !videoRef.current)) {
         try {
-          await acquireVideo(desiredVision, facing);
+          await acquireVideo(desiredVision, facing, () => !isCurrent());
+          if (!isCurrent()) return;
         } catch (cameraErr) {
           // A camera problem should not kill the microphone or the voice call.
           stopVideoOnly();
           setVideoStream(null);
           setVisionSource('off');
+          visionOffByUserRef.current = true;
           activeModalityRef.current = 'audio';
           effectiveModality = 'audio';
           setStatusError(
@@ -522,6 +573,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         }
       }
 
+      if (!isCurrent()) return;
       await client.connect({
         mode: effectiveModality,
         chatId: activeChatId,
@@ -529,13 +581,22 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         useTts: settings.omniUseTts ?? true
       });
     } catch (err) {
+      if (!isCurrent()) {
+        client.disconnect();
+        return;
+      }
       setStatusError(err instanceof Error ? err.message : 'Could not start live conversation.');
       client.disconnect();
       clientRef.current = null;
       stopAllMedia();
+      setVisionSource('off');
       setLiveState('idle');
       setSwitchingVision(false);
       suppressConnectChimeRef.current = false;
+    } finally {
+      if (isCurrent()) {
+        startingRef.current = false;
+      }
     }
   };
 
@@ -547,6 +608,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   };
 
   const switchVision = async (nextSource: VisionSource, nextFacing = facing) => {
+    visionOffByUserRef.current = nextSource === 'off';
     const pop = visionPopoverRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null;
     try {
       pop?.hidePopover?.();
@@ -566,6 +628,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
           ? err.message
           : 'Camera permission was denied or unavailable. Check browser site permissions.'
       );
+      visionOffByUserRef.current = true;
       setVisionSource('off');
       setVideoStream(null);
       return;
@@ -577,6 +640,7 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       suppressConnectChimeRef.current = true;
       endCall('switch_vision', { keepVideo: nextSource !== 'off', keepMute: true });
       void startCall({
+        takeover: true,
         forceVision: nextSource,
         reuseExistingVideo: nextSource !== 'off',
         preserveMute: true
