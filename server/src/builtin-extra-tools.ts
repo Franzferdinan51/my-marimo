@@ -1,6 +1,7 @@
 import type { UnifiedTool } from './tools.js';
 import { createAutomation, loadAutomations, scheduleFromToolArgs } from './automations.js';
 import { saveSkill } from './skills.js';
+import { fetchUrlText, searchWeb } from './web-fetch.js';
 
 /**
  * Extra Hermes-style agent tools: skill self-authoring, scheduled automations,
@@ -97,6 +98,66 @@ export function getExtraBuiltinTools(
             return `- ${item.id} | ${item.name} | ${schedule} | ${item.enabled ? 'enabled' : 'paused'} | next ${item.nextRunAt}${item.lastStatus ? ` | last ${item.lastStatus}` : ''}`;
           })
           .join('\n');
+      }
+    },
+    {
+      name: 'web_search',
+      displayName: 'web_search',
+      description: 'Search the public web (DuckDuckGo Lite) and return titles, URLs, and snippets.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Search query.' },
+          limit: { type: 'integer', description: 'Number of results (1-8, default 5).' }
+        },
+        required: ['query'],
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const query = typeof args.query === 'string' ? args.query.trim() : '';
+        if (!query) return 'Error: "query" is required.';
+        const limit = typeof args.limit === 'number' ? args.limit : 5;
+        try {
+          const results = await searchWeb(query, limit);
+          if (results.length === 0) {
+            return `No web results found for "${query}".`;
+          }
+          return results
+            .map((result, index) => `${index + 1}. ${result.title}\n${result.url}${result.snippet ? `\n${result.snippet}` : ''}`)
+            .join('\n\n');
+        } catch (err) {
+          return `Error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+    },
+    {
+      name: 'web_fetch',
+      displayName: 'web_fetch',
+      description: 'Fetch a public http(s) URL and return clean readable text (local/private addresses are blocked).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'Public http:// or https:// URL to read.' },
+          max_chars: { type: 'integer', description: 'Maximum characters to return (200-8000, default 8000).' }
+        },
+        required: ['url'],
+        additionalProperties: false
+      },
+      source: 'builtin',
+      requireConfirm: false,
+      execute: async (args) => {
+        const url = typeof args.url === 'string' ? args.url.trim() : '';
+        if (!url) return 'Error: "url" is required.';
+        const maxChars = typeof args.max_chars === 'number' ? args.max_chars : 8000;
+        try {
+          const page = await fetchUrlText(url, maxChars);
+          const header = `URL: ${page.finalUrl}\nContent-Type: ${page.contentType}${page.truncated ? ' (truncated)' : ''}`;
+          return `${header}\n\n${page.text || '(no readable text found)'}`;
+        } catch (err) {
+          return `Error: ${err instanceof Error ? err.message : String(err)}`;
+        }
       }
     }
   ];

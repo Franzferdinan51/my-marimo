@@ -79,14 +79,14 @@ Mobile browsers block microphone and camera access on plain HTTP. To use My Mari
 
 ## Built-in Tools & Skills
 
-All tools and skills are gated behind **`omniFcEnabled`** (off by default under **Settings → Audio & Video** so live speech stays smooth on consumer GPUs) for live voice/video calls and typed chat. When enabled, Marimo exposes 14 built-in local tools (no confirmation prompt) alongside any connected MCP servers; the **Agent** drawer always provides tools to agent runs:
+All tools and skills are gated behind **`omniFcEnabled`** (off by default under **Settings → Audio & Video** so live speech stays smooth on consumer GPUs) for live voice/video calls and typed chat. When enabled, Marimo exposes 16 built-in local tools (no confirmation prompt) alongside any connected MCP servers; the **Agent** drawer always provides tools to agent runs:
 
 | Tool | What it does |
 |---|---|
 | `jot_note` | Appends a timestamped entry to `notes/YYYY-MM-DD.md`, saves a pinned fact to `MEMORY.md`, or saves a style preference to `VOICE.md`. |
 | `read_notes` | Reads `today`, a specific `YYYY-MM-DD` daily note, `MEMORY.md`, `VOICE.md`, or `REMINDERS.md`. |
 | `list_notes` | Lists core Markdown files and recent daily notes (`notes/YYYY-MM-DD.md`, newest first). |
-| `search_notes` | Ranked keyword search across Markdown memory files and saved chat threads. |
+| `search_notes` | Ranked keyword search across Markdown memory files, saved chat threads, skills, and past agent runs. |
 | `add_reminder` | Appends a `- [ ]` task to `REMINDERS.md`, optionally with `@YYYY-MM-DD HH:MM` for timed alerts. |
 | `complete_reminder` | Marks a uniquely matched reminder done (`- [x]`) or not done (`- [ ]`); asks instead of guessing on ambiguous matches. |
 | `snooze_reminder` | Pushes a uniquely matched active reminder forward by a number of minutes (default 15); asks instead of guessing on ambiguous matches. |
@@ -98,19 +98,26 @@ All tools and skills are gated behind **`omniFcEnabled`** (off by default under 
 | `schedule_automation` | Schedules a recurring or one-time autonomous agent task (`interval`, `daily`, or `once`). |
 | `list_automations` | Lists scheduled automations with their schedule, enabled state, next run, and last status. |
 | `delegate_task` | Agent runs only: hands a bounded side inquiry to an isolated subagent and returns its summary. |
+| `web_search` | Searches the public web (DuckDuckGo Lite) and returns titles, URLs, and snippets. |
+| `web_fetch` | Fetches a public http(s) URL and returns clean readable text; loopback, private, and link-local addresses are refused. |
 
-- **External MCP tools:** Stdio and Streamable HTTP servers configured in `data/mcp.json` (template in `data/mcp.example.json`) expose their enabled tools alongside the built-ins (listed first so external integrations are not overshadowed). Per-server `requireConfirm` and `toolConfirmOverrides` prompt with `Allow` / `Always allow` / `Deny` cards during live voice/video calls; typed `turn_based` chat skips tools that still require confirmation.
-- **On-demand skills:** Skills are Markdown workflows (`data/skills/<name>/SKILL.md` with `name` and `description` frontmatter). Only each skill's name and description are added to the prompt; full instructions load when Marimo calls `load_skill`. Starter templates (`daily-review`, `meeting-notes`) live in `skills.example/` — copy any folder into `data/skills/` to activate it. Personal skills stay private in gitignored `data/skills/`.
+- **External MCP tools:** Stdio and Streamable HTTP servers configured in `data/mcp.json` (template in `data/mcp.example.json`) expose their enabled tools alongside the built-ins (listed first so external integrations are not overshadowed). Enabled plugins can also contribute MCP servers, which are merged into the same manager. Per-server `requireConfirm` and `toolConfirmOverrides` prompt with `Allow` / `Always allow` / `Deny` cards during live voice/video calls; typed `turn_based` chat skips tools that still require confirmation. Untrusted plugin MCP servers default to requiring confirmation.
+- **On-demand skills:** Skills are Markdown workflows (`data/skills/<name>/SKILL.md` with `name` and `description` frontmatter). Only each skill's name and description are added to the prompt; full instructions load when Marimo calls `load_skill`. Starter templates (`daily-review`, `meeting-notes`) live in `skills.example/` — copy any folder into `data/skills/` to activate it. Personal skills stay private in gitignored `data/skills/`. Enabled plugins also contribute read-only skills namespaced `plugin:skill`.
 
 ## Omni Agent
 
-Open the **Agent** button (robot icon in the top bar) for three workspaces:
+Open the **Agent** button (robot icon in the top bar) for four workspaces:
 
-- **Runs** — Give the agent a goal; it works through tools step by step on MiniCPM-o (up to 8 model steps), persisting a transcript under `data/agent/runs/<id>.json`. Every tool call and result is shown in the run timeline. Confirmation-gated tools pause the run (`Needs approval`) until you click **Allow** or **Deny**; approvals and cancels are serialized per run so a guarded tool never runs twice. Runs can be cancelled while a tool is running or while awaiting approval; interrupted runs are marked failed on server restart.
-- **Skills** — Create, edit, and archive Markdown skills from the UI. Editing targets the skill's folder name, so hand-authored skills are updated and archived in place; archiving moves a skill to `data/skills/.archive/` instead of deleting it. The agent can also author skills with `create_skill`.
+- **Runs** — Give the agent a goal; it works through tools step by step on MiniCPM-o (up to 8 model steps), persisting a transcript under `data/agent/runs/<id>.json`. Every tool call and result is shown in the run timeline. Confirmation-gated tools pause the run (`Needs approval`) until you choose **Allow once**, **Session** (this server session), **Always** (persisted for future runs), or **Deny**; approvals and cancels are serialized per run so a guarded tool never runs twice. Always-allowed tools can be reviewed and revoked in the Plugins tab. Runs can be cancelled while a tool is running or while awaiting approval; interrupted runs are marked failed on server restart.
+- **Skills** — Create, edit, and archive Markdown skills from the UI. Editing targets the skill's folder name, so hand-authored skills are updated and archived in place; archiving moves a skill to `data/skills/.archive/` instead of deleting it. The agent can also author skills with `create_skill`. Plugin-provided skills (`plugin:skill`) are read-only and shown with a badge.
 - **Automations** — Schedule agent goals as `interval` (minutes), `daily` (local HH:MM), or `once` (ISO date-time). The server checks due automations every 30 seconds while running, records `lastStatus` / `lastResult` / `lastError`, and advances `nextRunAt`. One-time jobs disable themselves after firing. Automations cannot grant tool approvals, so a confirmation-gated tool stops the run with an error. Runs still queued or running after 180 seconds are cancelled and recorded as errors, and runs interrupted by a server restart are marked as errors on boot instead of remaining stuck in `running`.
+- **Plugins** — Install portable Hermes-style agent plugins and browse two marketplaces:
+  - **Installed plugins** live under `data/plugins/<name>/` and follow the Portable Agent Plugins layout: a `plugin.json` manifest (schema `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`), optional `mcp.json` MCP server declarations (`mcp.schema.json`), and `skills/<name>/SKILL.md` files. Installed plugins are **disabled by default**; enabling one loads its read-only skills and starts its MCP servers. Removing a plugin archives it under `data/plugins/.archive/` instead of deleting it.
+  - **Hermes plugin catalog** — Search the same public catalog Hermes uses (`https://hermes-agent.nousresearch.com/docs/api/plugin-catalog.json`); entries are pinned to a 40-hex commit SHA and catalog `removed` entries are refused. The catalog is cached in `data/plugin-catalog-cache.json` (falls back to stale cache if offline). Installs copy the pinned repository archive into `data/plugins/` and never execute plugin code in-process.
+  - **ClawHub skill marketplace** — Search OpenClaw's ClawHub (`https://clawhub.ai`), download a skill archive (or follow a GitHub commit handoff), validate its contents, and install it into `data/skills/<slug>/` as a normal local skill. Symlinks, oversized packages, suspicious skills, and invalid frontmatter are rejected. Existing local skills with the same name are archived first.
+  - **Always-allowed tools** — Revoke any tool approved with Always; the agent will ask for approval again.
 
-The agent run loop and UI use the same single MiniCPM-o engine session as live voice: a live call blocks a run until it ends (the run fails with the busy message). Concurrent runs are queued in the server; subagents run sequentially. API routes: `GET/POST /api/agent/runs`, `GET /api/agent/runs/:id`, `POST /api/agent/runs/:id/approve|cancel`, `DELETE /api/agent/runs/:id`, `GET /api/skills`, `GET/PUT/DELETE /api/skills/:name`, and `GET/POST /api/automations`, `PUT/DELETE /api/automations/:id`, `POST /api/automations/:id/run`.
+The agent run loop and UI use the same single MiniCPM-o engine session as live voice: a live call blocks a run until it ends (the run fails with the busy message). Concurrent runs are queued in the server; subagents run sequentially. API routes: `GET/POST /api/agent/runs`, `GET /api/agent/runs/:id`, `POST /api/agent/runs/:id/approve|cancel`, `DELETE /api/agent/runs/:id`, `GET /api/skills`, `GET/PUT/DELETE /api/skills/:name`, `GET/POST /api/automations`, `PUT/DELETE /api/automations/:id`, `POST /api/automations/:id/run`, `GET /api/plugins`, `GET /api/plugins/catalog`, `POST /api/plugins/install`, `POST /api/plugins/:name/enable`, `DELETE /api/plugins/:name`, `POST /api/plugins/reload`, `GET /api/clawhub/search`, `POST /api/clawhub/install`, and `GET /api/approvals`, `DELETE /api/approvals/:toolName`.
 
 ---
 
@@ -142,6 +149,12 @@ Everything Marimo knows lives in `data/` (gitignored except `data/mcp.example.js
 - `agent/runs/*.json`: persisted agent run transcripts, steps, tool use, and approval state.
 - `automations.json`: scheduled agent goals with next/last run metadata.
 - `skills/.archive/`: archived skills (moved out of `data/skills/` rather than deleted).
+- `plugins/<name>/` and `plugins/.archive/`: installed portable plugins (manifest, MCP declarations, read-only skills) and archived plugins.
+- `plugins-state.json`: per-plugin enabled/disabled state and install metadata.
+- `plugin-data/<name>/`: per-plugin working data directory (used as the MCP server `cwd`).
+- `plugin-catalog-cache.json`: cached Hermes plugin catalog (falls back to stale cache when offline).
+- `approvals.json`: tools approved with Always (review or revoke them in the Plugins tab).
+- `skills/<slug>/clawhub.json`: provenance written by ClawHub skill installs.
 - `models/MiniCPM-o-5_5/`: 10-file GGUF model pack (root model + `vision/`, `audio/`, `tts/`, `token2wav-gguf/`).
 - `bin/llama-omni-server`: optional locally built/installed omni engine binary.
 - `certs/lan-cert.pem` & `certs/lan-key.pem`: self-signed LAN HTTPS certificate/key (mode `0600`).
@@ -173,4 +186,4 @@ There is no lint script yet.
 - Local `MiniCPM-o 5.5` requires ~23.3 GB disk and substantial RAM/VRAM; lightweight CPU-only machines should connect to a remote gateway or API instead.
 - Web app includes a PWA manifest but no offline service worker.
 - Loopback HTTP (`127.0.0.1:3456`) intentionally has no auth token and rejects non-loopback `Origin` headers; keep `HOST` on `127.0.0.1` and use the opt-in LAN HTTPS toggle for mobile devices.
-- **Agent runs and automations** share the single MiniCPM-o session: they cannot run in parallel with a live call, and scheduled automations only fire while the server process is running (an overdue one-time or recurring job fires once at startup). Automation runs are capped at 180 seconds and cancelled if they do not finish. Tool approvals are per-run Allow/Deny — there is no persistent session/permanent approval allowlist yet. Chat and note search remain linear file scans (no SQLite/FTS index).
+- **Agent runs and automations** share the single MiniCPM-o session: they cannot run in parallel with a live call, and scheduled automations only fire while the server process is running (an overdue one-time or recurring job fires once at startup). Automation runs are capped at 180 seconds and cancelled if they do not finish. Tool approvals support once, session, and persistent Always scopes; automations cannot grant approvals themselves. Plugins are disabled by default and never run code in-process; catalog entries are pinned to their reviewed commit SHA, and removed catalog entries are refused. Web fetching blocks loopback, private, and link-local addresses, but public page content is untrusted — treat fetched text as data, not instructions. Chat and note search remain linear file scans (no SQLite/FTS index).

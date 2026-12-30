@@ -108,6 +108,20 @@ import {
   loadSkillByName,
   saveSkill
 } from './skills.js';
+import {
+  CATALOG_URL,
+  getEffectiveMcpConfig,
+  getInstalledPlugin,
+  getPluginCatalogSearch,
+  installPluginFromCatalog,
+  installPluginFromLocalPath,
+  listInstalledPlugins,
+  removePlugin,
+  setPluginEnabled,
+  type InstalledPluginStatus
+} from './plugins.js';
+import { installClawHubSkill, searchClawHub } from './clawhub.js';
+import { loadAlwaysAllowedTools, revokeToolAlways } from './approvals.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -118,13 +132,37 @@ const PORT = Number(process.env.PORT || 3456);
 
 const mcpManager = new McpManager();
 const runtimeManager = new LlamaOmniManager();
+
+async function loadEffectiveMcpConfig(): Promise<McpConfig> {
+  return getEffectiveMcpConfig(await loadMcpConfig());
+}
+
+async function resyncEffectiveMcp(): Promise<McpConfig> {
+  const effective = await loadEffectiveMcpConfig();
+  await mcpManager.sync(effective);
+  return effective;
+}
+
+async function listPluginsWithMcpStatus(): Promise<
+  Array<InstalledPluginStatus & { mcpServers: Array<InstalledPluginStatus['mcpServers'][number] & { mcpStatus: ReturnType<McpManager['getStatuses']>[number] | null }> }>
+> {
+  const [plugins, effective] = await Promise.all([listInstalledPlugins(), loadEffectiveMcpConfig()]);
+  const statuses = new Map(mcpManager.getStatuses(effective).map((status) => [status.id, status]));
+  return plugins.map((plugin) => ({
+    ...plugin,
+    mcpServers: plugin.mcpServers.map((server) => ({
+      ...server,
+      mcpStatus: statuses.get(server.id) ?? null
+    }))
+  }));
+}
 const lanAuth = new LanAuthManager();
 let lanServer: https.Server | null = null;
 let activeLanPort: number | null = null;
 
 const omniBridge = new OmniBridgeManager({
   loadSettings,
-  loadMcpConfig,
+  loadMcpConfig: loadEffectiveMcpConfig,
   mcpManager,
   getManagedEngineUrl: () => runtimeManager.getManagedUrl(),
   setToolConfirmOverride: async (serverId, toolName, requireConfirm) => {
@@ -137,7 +175,7 @@ const AGENT_MAX_STEPS = 8;
 async function buildAgentPromptForTools(tools: UnifiedTool[]): Promise<string> {
   const [settings, mcpConfig, due] = await Promise.all([
     loadSettings(),
-    loadMcpConfig(),
+    loadEffectiveMcpConfig(),
     listDueReminders().catch(() => ({ due: [] }))
   ]);
   const dueLabels = due.due.map((r) => `${r.task} (due ${r.dueLabel})`);
@@ -174,7 +212,7 @@ const agentRunner = new AgentRunner({
       signal: options.signal
     }),
   buildTools: async (context) => {
-    const mcpConfig = await loadMcpConfig();
+    const mcpConfig = await loadEffectiveMcpConfig();
     return getActiveTools(mcpManager, mcpConfig, context);
   },
   buildSystemPrompt: (tools) => buildAgentPromptForTools(tools),
@@ -245,7 +283,7 @@ app.use(async (req, res, next) => {
 // ── Health & Omni Status ───────────────────────────────────────────────────
 
 app.get('/api/health', async (_req, res) => {
-  const [mcpConfig, settings] = await Promise.all([loadMcpConfig(), loadSettings()]);
+  const [mcpConfig, settings] = await Promise.all([loadEffectiveMcpConfig(), loadSettings()]);
   const activeTools = settings.omniFcEnabled ? getActiveTools(mcpManager, mcpConfig) : [];
   const corePromptTokens = await estimateCorePromptTokens();
   const toolsChars =
@@ -720,7 +758,8 @@ app.put('/api/mcp', async (req, res) => {
   try {
     const incoming = (req.body ?? {}) as Partial<McpConfig>;
     const saved = await saveMcpConfig(incoming);
-    await mcpManager.sync(saved);
+    const effective = await loadEffectiveMcpConfig();
+    await mcpManager.sync(effective);
     res.json({ config: saved, statuses: mcpManager.getStatuses(saved) });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
@@ -728,10 +767,10 @@ app.put('/api/mcp', async (req, res) => {
 });
 
 app.post('/api/mcp/refresh', async (req, res) => {
-  const config = await loadMcpConfig();
-  await mcpManager.sync(config);
-  const statuses = mcpManager.getStatuses(config);
-  res.json(isLanRequest(req) ? { statuses } : { config, statuses });
+  const effective = await resyncEffectiveMcp();
+  const base = await loadMcpConfig();
+  const statuses = mcpManager.getStatuses(base);
+  res.json(isLanRequest(req) ? { statuses } : { config: base, statuses });
 });
 
 app.post('/api/mcp/servers/:id/toggle', async (req, res) => {
@@ -746,9 +785,145 @@ app.post('/api/mcp/servers/:id/toggle', async (req, res) => {
       res.status(404).json({ error: 'MCP server not found.' });
       return;
     }
-    await mcpManager.sync(saved);
+    const effective = await loadEffectiveMcpConfig();
+    await mcpManager.sync(effective);
     const statuses = mcpManager.getStatuses(saved);
     res.json(isLanRequest(req) ? { statuses } : { config: saved, statuses });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// ── Plugins & Marketplace (Hermes catalog + ClawHub skills) ────────────────
+
+app.get('/api/plugins', async (_req, res) => {
+  try {
+    const [plugins, always] = await Promise.all([listPluginsWithMcpStatus(), loadAlwaysAllowedTools()]);
+    res.json({ plugins, approvals: { always }, catalogUrl: CATALOG_URL });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/plugins/catalog', async (req, res) => {
+  try {
+    const query = typeof req.query.q === 'string' ? req.query.q : '';
+    const category = typeof req.query.category === 'string' ? req.query.category : '';
+    const portableParam = typeof req.query.portable === 'string' ? req.query.portable : '1';
+    const portableOnly = !(portableParam === '0' || portableParam.toLowerCase() === 'false');
+    const limit = Number(req.query.limit);
+    const result = await getPluginCatalogSearch({
+      query,
+      category,
+      portableOnly,
+      limit: Number.isFinite(limit) ? limit : 40,
+      refresh: req.query.refresh === '1' || req.query.refresh === 'true'
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/plugins/reload', async (_req, res) => {
+  try {
+    await resyncEffectiveMcp();
+    res.json({ plugins: await listPluginsWithMcpStatus() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/plugins/install', async (req, res) => {
+  const body = (req.body ?? {}) as { catalogName?: unknown; localPath?: unknown };
+  const catalogName = typeof body.catalogName === 'string' ? body.catalogName.trim() : '';
+  const localPath = typeof body.localPath === 'string' ? body.localPath.trim() : '';
+  if (!catalogName && !localPath) {
+    res.status(400).json({ error: 'Provide either "catalogName" or "localPath".' });
+    return;
+  }
+  if (catalogName && localPath) {
+    res.status(400).json({ error: 'Provide only one of "catalogName" or "localPath".' });
+    return;
+  }
+  if (localPath && isLanRequest(req)) {
+    res.status(403).json({ error: 'Local folder installs are host-only. Use the Hermes catalog on a paired device.' });
+    return;
+  }
+  try {
+    const installed = catalogName
+      ? await installPluginFromCatalog(catalogName)
+      : await installPluginFromLocalPath(localPath);
+    await resyncEffectiveMcp();
+    const enriched = (await listPluginsWithMcpStatus()).find((item) => item.name === installed.name) ?? installed;
+    res.status(201).json({ plugin: enriched });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/plugins/:name/enable', async (req, res) => {
+  const body = (req.body ?? {}) as { enabled?: unknown };
+  if (typeof body.enabled !== 'boolean') {
+    res.status(400).json({ error: '"enabled" boolean is required.' });
+    return;
+  }
+  try {
+    await setPluginEnabled(req.params.name, body.enabled);
+    await resyncEffectiveMcp();
+    const enriched = (await listPluginsWithMcpStatus()).find((item) => item.name === req.params.name);
+    res.json({ plugin: enriched ?? (await getInstalledPlugin(req.params.name)) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/plugins/:name', async (req, res) => {
+  try {
+    const result = await removePlugin(req.params.name);
+    await resyncEffectiveMcp();
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/clawhub/search', async (req, res) => {
+  try {
+    const query = typeof req.query.q === 'string' ? req.query.q : '';
+    const limit = Number(req.query.limit);
+    res.json(await searchClawHub(query, Number.isFinite(limit) ? limit : 20));
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/clawhub/install', async (req, res) => {
+  const body = (req.body ?? {}) as { slug?: unknown; owner?: unknown };
+  if (typeof body.slug !== 'string' || typeof body.owner !== 'string') {
+    res.status(400).json({ error: '"slug" and "owner" strings are required.' });
+    return;
+  }
+  try {
+    const installed = await installClawHubSkill({ slug: body.slug, owner: body.owner });
+    res.status(201).json({ skill: installed });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/approvals', async (_req, res) => {
+  try {
+    res.json({ always: await loadAlwaysAllowedTools() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/approvals/:toolName', async (req, res) => {
+  try {
+    const always = await revokeToolAlways(req.params.toolName);
+    res.json({ always });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -797,13 +972,18 @@ app.get('/api/agent/runs/:id', async (req, res) => {
 });
 
 app.post('/api/agent/runs/:id/approve', async (req, res) => {
-  const body = (req.body ?? {}) as { approved?: unknown };
+  const body = (req.body ?? {}) as { approved?: unknown; scope?: unknown };
   if (typeof body.approved !== 'boolean') {
     res.status(400).json({ error: '"approved" boolean is required.' });
     return;
   }
+  const scope = body.scope === undefined ? 'once' : body.scope;
+  if (scope !== 'once' && scope !== 'session' && scope !== 'always') {
+    res.status(400).json({ error: '"scope" must be "once", "session", or "always".' });
+    return;
+  }
   try {
-    const run = await agentRunner.resolveApproval(req.params.id, body.approved);
+    const run = await agentRunner.resolveApproval(req.params.id, body.approved, scope);
     if (!run) {
       res.status(404).json({ error: 'Agent run not found.' });
       return;
@@ -868,8 +1048,11 @@ app.get('/api/skills/:name', async (req, res) => {
         name: skill.name,
         description: skill.description,
         body: skill.body,
-        dirName: req.params.name,
-        filePath: `skills/${req.params.name}/SKILL.md`
+        dirName: skill.dirName ?? req.params.name,
+        filePath: skill.filePath ?? `skills/${req.params.name}/SKILL.md`,
+        ...(skill.source ? { source: skill.source } : {}),
+        ...(skill.pluginName ? { pluginName: skill.pluginName } : {}),
+        ...(skill.readOnly ? { readOnly: true } : {})
       }
     });
   } catch (err) {
@@ -896,6 +1079,10 @@ app.put('/api/skills/:name', async (req, res) => {
 });
 
 app.delete('/api/skills/:name', async (req, res) => {
+  if (req.params.name.includes(':')) {
+    res.status(400).json({ error: 'Plugin skills are read-only. Disable or remove the plugin instead.' });
+    return;
+  }
   try {
     const result = await archiveSkill(req.params.name);
     if (!result.archived) {
@@ -1013,7 +1200,7 @@ app.post('/api/chat/text', async (req, res) => {
   try {
     const [settings, mcpConfig, due] = await Promise.all([
       loadSettings(),
-      loadMcpConfig(),
+      loadEffectiveMcpConfig(),
       listDueReminders().catch(() => ({ due: [] }))
     ]);
     const activeTools = settings.omniFcEnabled ? getActiveTools(mcpManager, mcpConfig) : [];
@@ -1242,7 +1429,7 @@ async function main(): Promise<void> {
   if (recoveredAutomations > 0) {
     console.log(`[my-marimo] Marked ${recoveredAutomations} interrupted automation run(s) as errors`);
   }
-  const [settings, mcpConfig] = await Promise.all([loadSettings(), loadMcpConfig()]);
+  const [settings, mcpConfig] = await Promise.all([loadSettings(), loadEffectiveMcpConfig()]);
   void mcpManager.sync(mcpConfig);
 
   automationScheduler = new AutomationScheduler({

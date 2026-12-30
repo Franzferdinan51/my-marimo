@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { searchChats } from './chats.js';
 import {
   createAutomation,
@@ -19,7 +21,7 @@ import {
   setReminderCompleted,
   type RemoveEntryResult
 } from './memory.js';
-import type { McpConfig } from './config.js';
+import { AGENT_RUNS_DIR, type McpConfig } from './config.js';
 import type { McpManager, McpServerStatus } from './mcp.js';
 import { snoozeReminder } from './reminders.js';
 import { listSkills, loadSkillByName } from './skills.js';
@@ -80,6 +82,65 @@ function formatRemoveResult(
     return `Multiple ${pluralLabel} match "${query}". Be more specific:\n${result.matches.join('\n')}`;
   }
   return `Removed ${singularLabel} from ${result.file}: ${result.entry}`;
+}
+
+interface AgentRunSearchMatch {
+  id: string;
+  title: string;
+  status: string;
+  snippet: string;
+}
+
+async function searchAgentRuns(query: string, limit: number): Promise<AgentRunSearchMatch[]> {
+  const needle = query.toLowerCase();
+  let names: string[];
+  try {
+    names = await fs.readdir(AGENT_RUNS_DIR);
+  } catch {
+    return [];
+  }
+  const files = names
+    .filter((name) => name.endsWith('.json') && !name.startsWith('.'))
+    .sort()
+    .reverse()
+    .slice(0, 300);
+  const matches: AgentRunSearchMatch[] = [];
+  for (const file of files) {
+    if (matches.length >= limit) break;
+    try {
+      const raw = JSON.parse(await fs.readFile(path.join(AGENT_RUNS_DIR, file), 'utf8')) as {
+        id?: string;
+        title?: string;
+        goal?: string;
+        status?: string;
+        result?: string;
+        error?: string;
+        steps?: Array<{ content?: string; name?: string }>;
+      };
+      const id = typeof raw.id === 'string' ? raw.id : file.replace(/\.json$/, '');
+      const title = typeof raw.title === 'string' ? raw.title : id;
+      const status = typeof raw.status === 'string' ? raw.status : 'unknown';
+      const fields: string[] = [
+        title,
+        typeof raw.goal === 'string' ? raw.goal : '',
+        typeof raw.result === 'string' ? raw.result : '',
+        typeof raw.error === 'string' ? raw.error : ''
+      ];
+      for (const step of raw.steps ?? []) {
+        if (typeof step.content === 'string') fields.push(step.content);
+        if (typeof step.name === 'string') fields.push(step.name);
+      }
+      const haystack = fields.join('\n');
+      const index = haystack.toLowerCase().indexOf(needle);
+      if (index === -1) continue;
+      const start = Math.max(0, index - 60);
+      const snippet = haystack.slice(start, start + 180).replace(/\s+/g, ' ').trim();
+      matches.push({ id, title, status, snippet });
+    } catch {
+      // skip malformed run file
+    }
+  }
+  return matches;
 }
 
 export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
@@ -413,7 +474,7 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
     {
       name: 'search_notes',
       displayName: 'search_notes',
-      description: 'Keyword search local Markdown memory files and saved chats.',
+      description: 'Keyword search local Markdown memory files, saved chats, skills, and past agent runs.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -429,11 +490,22 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
         if (!query) {
           return 'Error: "query" is required.';
         }
-        const [mdMatches, chatMatches] = await Promise.all([
+        const [mdMatches, chatMatches, skills, runMatches] = await Promise.all([
           searchMarkdownFiles(query, 20),
-          searchChats(query, 8)
+          searchChats(query, 8),
+          listSkills().catch(() => []),
+          searchAgentRuns(query, 8)
         ]);
-        if (mdMatches.length === 0 && chatMatches.length === 0) {
+        const needle = query.toLowerCase();
+        const skillMatches = skills
+          .filter((skill) => `${skill.name} ${skill.description}`.toLowerCase().includes(needle))
+          .slice(0, 10);
+        if (
+          mdMatches.length === 0 &&
+          chatMatches.length === 0 &&
+          skillMatches.length === 0 &&
+          runMatches.length === 0
+        ) {
           return `No matches found for "${query}".`;
         }
         const lines: string[] = [];
@@ -442,6 +514,12 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
         }
         for (const c of chatMatches) {
           lines.push(`chat/${c.chatId} (${c.title}, ${c.role}): ${c.snippet}`);
+        }
+        for (const skill of skillMatches) {
+          lines.push(`skill/${skill.name}: ${skill.description}`);
+        }
+        for (const run of runMatches) {
+          lines.push(`agent-run/${run.id} (${run.title}, ${run.status}): ${run.snippet}`);
         }
         return lines.join('\n');
       }

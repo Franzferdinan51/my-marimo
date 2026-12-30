@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AGENT_RUNS_DIR } from './config.js';
+import { allowToolAlways, type ApprovalScope, isToolAlwaysAllowed } from './approvals.js';
 import {
   formatTextToolPromptSection,
   parseTextToolCall,
@@ -243,7 +244,7 @@ export function buildAgentPromptSection(options: AgentPromptOptions = {}): strin
     'Never claim a tool ran unless you saw its result. Do not repeat a successful tool call.',
     'If a tool asks for confirmation, the run pauses and the user decides; do not try to bypass it.',
     'When the goal is complete, give a concise, plain-text answer that states what you did and any real limits.',
-    'Remember to use search_notes to recall earlier conversations, create_skill to preserve reusable procedures, schedule_automation for recurring tasks, and delegate_task for a bounded side inquiry when helpful.'
+    'Remember to use search_notes to recall earlier conversations, skills, and past runs, create_skill to preserve reusable procedures, schedule_automation for recurring tasks, delegate_task for a bounded side inquiry, and web_search/web_fetch for public web information when helpful.'
   ].join('\n');
 }
 
@@ -271,6 +272,7 @@ export interface AgentLoopOptions {
   autoApprove?: boolean;
   onProgress?: (run: AgentRun) => Promise<void> | void;
   isCancelled?: () => boolean | Promise<boolean>;
+  isToolPreApproved?: (toolName: string) => boolean | Promise<boolean>;
 }
 
 function pushStep(run: AgentRun, step: Omit<AgentStep, 'id' | 'at'>): void {
@@ -400,7 +402,11 @@ export async function executeAgentRun(run: AgentRun, options: AgentLoopOptions):
       continue;
     }
 
-    if (tool.requireConfirm && !options.autoApprove) {
+    if (
+      tool.requireConfirm &&
+      !options.autoApprove &&
+      !(await options.isToolPreApproved?.(tool.name))
+    ) {
       run.pendingApproval = {
         toolName: tool.name,
         displayName: tool.displayName,
@@ -568,6 +574,7 @@ export class AgentRunner {
   private activeRunId: string | null = null;
   private draining = false;
   private runLocks = new Map<string, Promise<void>>();
+  private sessionApproved = new Set<string>();
 
   constructor(deps: AgentRunnerDeps) {
     this.deps = deps;
@@ -650,6 +657,8 @@ export class AgentRunner {
       maxSteps: this.deps.maxSteps ?? DEFAULT_AGENT_MAX_STEPS,
       timeoutMs: this.deps.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
       autoApprove: this.deps.autoApprove ?? false,
+      isToolPreApproved: async (toolName) =>
+        this.sessionApproved.has(toolName) || (await isToolAlwaysAllowed(toolName)),
       onProgress: async (updated) => {
         const latest = await getAgentRun(updated.id).catch(() => null);
         if (latest?.cancelRequested) updated.cancelRequested = true;
@@ -686,12 +695,23 @@ export class AgentRunner {
     await saveAgentRun(outcome);
   }
 
-  resolveApproval(runId: string, approved: boolean): Promise<AgentRun | null> {
+  resolveApproval(
+    runId: string,
+    approved: boolean,
+    scope: ApprovalScope = 'once'
+  ): Promise<AgentRun | null> {
     return this.withRunLock(runId, async () => {
       const run = await getAgentRun(runId);
       if (!run) return null;
       if (run.status !== 'awaiting_approval' || !run.pendingApproval) {
         throw new Error('This run is not waiting for approval.');
+      }
+      if (approved) {
+        if (scope === 'always') {
+          await allowToolAlways(run.pendingApproval.toolName);
+        } else if (scope === 'session') {
+          this.sessionApproved.add(run.pendingApproval.toolName);
+        }
       }
       const options = await this.makeLoopOptions();
       const resolved = await resolveAgentApproval(run, approved, options);

@@ -524,6 +524,9 @@ export interface SkillMetadata {
   dirName: string;
   filePath: string;
   updatedAt?: string;
+  source?: 'local' | 'plugin';
+  pluginName?: string;
+  readOnly?: boolean;
 }
 
 export interface SkillDetail {
@@ -532,6 +535,93 @@ export interface SkillDetail {
   body: string;
   dirName?: string;
   filePath: string;
+  source?: 'local' | 'plugin';
+  pluginName?: string;
+  readOnly?: boolean;
+}
+
+export interface PluginMcpServerInfo {
+  name: string;
+  id: string;
+  transport: 'stdio' | 'streamable-http';
+  trust: 'full' | 'untrusted';
+  command?: string;
+  url?: string;
+  mcpStatus: {
+    id: string;
+    name: string;
+    enabled: boolean;
+    requireConfirm: boolean;
+    transport: 'stdio' | 'http';
+    connected: boolean;
+    error?: string;
+    tools: Array<{ name: string; description: string; enabled: boolean; requireConfirm: boolean }>;
+  } | null;
+}
+
+export interface InstalledPlugin {
+  name: string;
+  enabled: boolean;
+  installedAt?: string;
+  version?: string;
+  description: string;
+  author?: string;
+  source?: { kind: 'catalog' | 'local' | 'git'; catalogName?: string; repo?: string; sha?: string; path?: string };
+  path: string;
+  skills: Array<{ name: string; qualifiedName: string; description: string }>;
+  mcpServers: PluginMcpServerInfo[];
+  hasLocalCommand?: boolean;
+  error?: string;
+  archivePath?: string;
+}
+
+export interface PluginCatalogEntry {
+  name: string;
+  repo: string;
+  sha: string;
+  description: string;
+  category?: string;
+  maintainer?: string;
+  version?: string;
+  docsUrl?: string;
+  portable: boolean;
+  removed?: boolean;
+}
+
+export interface PluginCatalogResult {
+  entries: PluginCatalogEntry[];
+  total: number;
+  generatedAt?: string;
+  sourceCommit?: string;
+  fetchedAt?: string;
+  cached: boolean;
+  stale: boolean;
+  catalogUrl: string;
+}
+
+export interface ClawHubSearchEntry {
+  slug: string;
+  owner: string;
+  displayName: string;
+  summary: string;
+  version?: string;
+  downloads?: number;
+  official?: boolean;
+  categories?: string[];
+  canonicalUrl?: string;
+  installReference?: string;
+}
+
+export interface ClawHubInstallResult {
+  name: string;
+  description: string;
+  dirName: string;
+  filePath: string;
+  slug: string;
+  owner: string;
+  version?: string;
+  sourceUrl?: string;
+  archivedExisting?: string;
 }
 
 export type AutomationSchedule =
@@ -563,10 +653,14 @@ export const createAgentRun = (goal: string, title?: string) =>
   });
 export const getAgentRun = (id: string) =>
   requestJson<{ run: AgentRun }>(`/api/agent/runs/${encodeURIComponent(id)}`);
-export const approveAgentRun = (id: string, approved: boolean) =>
+export const approveAgentRun = (
+  id: string,
+  approved: boolean,
+  scope: 'once' | 'session' | 'always' = 'once'
+) =>
   requestJson<{ run: AgentRun }>(`/api/agent/runs/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
-    body: JSON.stringify({ approved })
+    body: JSON.stringify({ approved, scope })
   });
 export const cancelAgentRun = (id: string) =>
   requestJson<{ run: AgentRun }>(`/api/agent/runs/${encodeURIComponent(id)}/cancel`, {
@@ -593,6 +687,57 @@ export const deleteSkill = (name: string) =>
     `/api/skills/${encodeURIComponent(name)}`,
     { method: 'DELETE' }
   );
+
+export const listPlugins = () =>
+  requestJson<{ plugins: InstalledPlugin[]; approvals: { always: string[] }; catalogUrl: string }>(
+    '/api/plugins'
+  );
+export const searchPluginCatalog = (params: {
+  q?: string;
+  category?: string;
+  portable?: boolean;
+  limit?: number;
+  refresh?: boolean;
+}) => {
+  const query = new URLSearchParams();
+  if (params.q) query.set('q', params.q);
+  if (params.category) query.set('category', params.category);
+  if (params.portable === false) query.set('portable', '0');
+  if (params.limit) query.set('limit', String(params.limit));
+  if (params.refresh) query.set('refresh', '1');
+  return requestJson<PluginCatalogResult>(`/api/plugins/catalog?${query.toString()}`);
+};
+export const installPlugin = (payload: { catalogName?: string; localPath?: string }) =>
+  requestJson<{ plugin: InstalledPlugin }>('/api/plugins/install', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+export const setPluginEnabled = (name: string, enabled: boolean) =>
+  requestJson<{ plugin: InstalledPlugin }>(`/api/plugins/${encodeURIComponent(name)}/enable`, {
+    method: 'POST',
+    body: JSON.stringify({ enabled })
+  });
+export const removePlugin = (name: string) =>
+  requestJson<{ removed: boolean; archivePath?: string }>(
+    `/api/plugins/${encodeURIComponent(name)}`,
+    { method: 'DELETE' }
+  );
+export const reloadPlugins = () =>
+  requestJson<{ plugins: InstalledPlugin[] }>('/api/plugins/reload', { method: 'POST' });
+export const searchClawHub = (q: string, limit = 20) =>
+  requestJson<{ entries: ClawHubSearchEntry[]; query: string; source: string }>(
+    `/api/clawhub/search?q=${encodeURIComponent(q)}&limit=${limit}`
+  );
+export const installClawHubSkill = (slug: string, owner: string) =>
+  requestJson<{ skill: ClawHubInstallResult }>('/api/clawhub/install', {
+    method: 'POST',
+    body: JSON.stringify({ slug, owner })
+  });
+export const listApprovals = () => requestJson<{ always: string[] }>('/api/approvals');
+export const revokeApproval = (toolName: string) =>
+  requestJson<{ always: string[] }>(`/api/approvals/${encodeURIComponent(toolName)}`, {
+    method: 'DELETE'
+  });
 
 export const listAutomations = () =>
   requestJson<{ automations: Automation[] }>('/api/automations');

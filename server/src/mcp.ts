@@ -41,6 +41,7 @@ function connectionFingerprint(server: McpServerConfig): string {
     command: server.command ?? '',
     args: server.args ?? [],
     env: server.env ?? {},
+    cwd: server.cwd ?? '',
     url: server.url ?? '',
     headers: server.headers ?? {}
   });
@@ -182,7 +183,8 @@ export class McpManager {
     return new StdioClientTransport({
       command: server.command,
       args: server.args ?? [],
-      env: server.env ? { ...inheritedEnv, ...server.env } : inheritedEnv
+      env: server.env ? { ...inheritedEnv, ...server.env } : inheritedEnv,
+      ...(server.cwd ? { cwd: server.cwd } : {})
     });
   }
 

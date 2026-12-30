@@ -4,10 +4,16 @@ import {
   Bot,
   Check,
   Clock,
+  Download,
+  Globe,
+  Package,
   Play,
   Plus,
+  Power,
   RefreshCw,
   Save,
+  Search,
+  ShieldCheck,
   Square,
   Trash2,
   X
@@ -22,16 +28,28 @@ import {
   deleteAutomation,
   deleteSkill,
   getSkill,
+  installClawHubSkill,
+  installPlugin,
   listAgentRuns,
   listAutomations,
+  listPlugins,
   listSkills,
+  reloadPlugins,
+  removePlugin,
+  revokeApproval,
   runAutomationNow,
   saveSkill,
+  searchClawHub,
+  searchPluginCatalog,
+  setPluginEnabled,
   updateAutomation,
   type AgentRun,
   type AgentRunStatus,
   type Automation,
   type AutomationSchedule,
+  type ClawHubSearchEntry,
+  type InstalledPlugin,
+  type PluginCatalogEntry,
   type SkillMetadata
 } from '../lib/api';
 
@@ -40,7 +58,7 @@ interface AgentDrawerProps {
   onClose: () => void;
 }
 
-type AgentTab = 'runs' | 'skills' | 'automations';
+type AgentTab = 'runs' | 'skills' | 'automations' | 'plugins';
 type ScheduleKind = AutomationSchedule['kind'];
 
 const STATUS_LABEL: Record<AgentRunStatus, string> = {
@@ -102,7 +120,28 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
   const [skillName, setSkillName] = useState('');
   const [skillDescription, setSkillDescription] = useState('');
   const [skillBody, setSkillBody] = useState('');
+  const [skillReadOnly, setSkillReadOnly] = useState(false);
   const [skillBusy, setSkillBusy] = useState(false);
+
+  // Plugins & Marketplace
+  const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
+  const [approvedTools, setApprovedTools] = useState<string[]>([]);
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [catalogEntries, setCatalogEntries] = useState<PluginCatalogEntry[]>([]);
+  const [catalogMeta, setCatalogMeta] = useState<{
+    total: number;
+    generatedAt?: string;
+    fetchedAt?: string;
+    cached?: boolean;
+    stale?: boolean;
+  } | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [pluginBusy, setPluginBusy] = useState<string | null>(null);
+  const [clawQuery, setClawQuery] = useState('');
+  const [clawEntries, setClawEntries] = useState<ClawHubSearchEntry[]>([]);
+  const [clawLoading, setClawLoading] = useState(false);
+  const [clawBusy, setClawBusy] = useState<string | null>(null);
 
   // Automations
   const [automations, setAutomations] = useState<Automation[]>([]);
@@ -132,11 +171,37 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
     setAutomations(next);
   }, []);
 
+  const refreshPlugins = useCallback(async () => {
+    const data = await listPlugins();
+    setPlugins(data.plugins);
+    setApprovedTools(data.approvals.always);
+  }, []);
+
   const refreshAll = useCallback(async () => {
-    await Promise.all([refreshRuns(), refreshSkills(), refreshAutomations()]).catch((err) => {
+    await Promise.all([refreshRuns(), refreshSkills(), refreshAutomations(), refreshPlugins()]).catch((err) => {
       setError(err instanceof Error ? err.message : String(err));
     });
-  }, [refreshRuns, refreshSkills, refreshAutomations]);
+  }, [refreshRuns, refreshSkills, refreshAutomations, refreshPlugins]);
+
+  const searchCatalog = useCallback(async (query: string, refresh = false) => {
+    setCatalogLoading(true);
+    setError('');
+    try {
+      const result = await searchPluginCatalog({ q: query, limit: 30, refresh });
+      setCatalogEntries(result.entries);
+      setCatalogMeta({
+        total: result.total,
+        generatedAt: result.generatedAt,
+        fetchedAt: result.fetchedAt,
+        cached: result.cached,
+        stale: result.stale
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -144,6 +209,12 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
     setNotice('');
     void refreshAll();
   }, [open, refreshAll]);
+
+  useEffect(() => {
+    if (!open || tab !== 'plugins' || catalogLoaded) return;
+    setCatalogLoaded(true);
+    void searchCatalog('', false);
+  }, [open, tab, catalogLoaded, searchCatalog]);
 
   useEffect(() => {
     if (!open || !hasActiveRun) return;
@@ -181,13 +252,26 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
     }
   };
 
-  const handleApprove = async (runId: string, approved: boolean) => {
+  const handleApprove = async (
+    runId: string,
+    approved: boolean,
+    scope: 'once' | 'session' | 'always' = 'once'
+  ) => {
     clearFeedback();
     setBusyRunId(runId);
     try {
-      const { run } = await approveAgentRun(runId, approved);
+      const { run } = await approveAgentRun(runId, approved, scope);
       setRuns((prev) => prev.map((item) => (item.id === run.id ? run : item)));
-      setNotice(approved ? 'Tool approved; the agent is continuing.' : 'Tool denied; the agent is continuing without it.');
+      if (!approved) {
+        setNotice('Tool denied; the agent is continuing without it.');
+      } else if (scope === 'always') {
+        setNotice('Tool approved and added to always-allowed tools. The agent is continuing.');
+      } else if (scope === 'session') {
+        setNotice('Tool approved for this server session. The agent is continuing.');
+      } else {
+        setNotice('Tool approved; the agent is continuing.');
+      }
+      if (scope === 'always') void refreshPlugins().catch(() => undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -227,6 +311,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
   const startNewSkill = () => {
     clearFeedback();
     setSkillEditing(null);
+    setSkillReadOnly(false);
     setSkillName('');
     setSkillDescription('');
     setSkillBody('');
@@ -238,7 +323,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
     try {
       const { skill: detail } = await getSkill(skill.dirName);
       setSkillEditing(skill.dirName);
-      setSkillName(skill.dirName);
+      setSkillReadOnly(Boolean(skill.readOnly || detail.readOnly));
+      setSkillName(skill.readOnly ? detail.name : skill.dirName);
       setSkillDescription(detail.description);
       setSkillBody(detail.body);
     } catch (err) {
@@ -249,6 +335,10 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
   };
 
   const handleSaveSkill = async () => {
+    if (skillReadOnly || skillEditing?.includes(':')) {
+      setError('Plugin skills are read-only. Disable or remove the plugin instead.');
+      return;
+    }
     clearFeedback();
     if (!skillName.trim() || !skillDescription.trim() || !skillBody.trim()) {
       setError('Skill name, description, and instructions are required.');
@@ -388,6 +478,108 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
     }
   };
 
+  // ── Plugin & marketplace actions ────────────────────────────────────────
+
+  const handleInstallPlugin = async (name: string) => {
+    clearFeedback();
+    setPluginBusy(`install:${name}`);
+    try {
+      await installPlugin({ catalogName: name });
+      await refreshPlugins();
+      setNotice(`Installed "${name}". It is disabled by default — enable it when you are ready to load its skills and MCP servers.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPluginBusy(null);
+    }
+  };
+
+  const handleTogglePlugin = async (plugin: InstalledPlugin) => {
+    clearFeedback();
+    setPluginBusy(`toggle:${plugin.name}`);
+    try {
+      await setPluginEnabled(plugin.name, !plugin.enabled);
+      await Promise.all([refreshPlugins(), refreshSkills()]);
+      setNotice(plugin.enabled ? `Disabled "${plugin.name}".` : `Enabled "${plugin.name}". Its skills and MCP servers are active.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPluginBusy(null);
+    }
+  };
+
+  const handleRemovePlugin = async (plugin: InstalledPlugin) => {
+    if (!window.confirm(`Archive plugin "${plugin.name}"? It moves under data/plugins/.archive and can be restored from disk.`)) {
+      return;
+    }
+    clearFeedback();
+    setPluginBusy(`remove:${plugin.name}`);
+    try {
+      const result = await removePlugin(plugin.name);
+      await Promise.all([refreshPlugins(), refreshSkills()]);
+      setNotice(result.archivePath ? `Archived to ${result.archivePath}.` : `Removed "${plugin.name}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPluginBusy(null);
+    }
+  };
+
+  const handleReloadPlugins = async () => {
+    clearFeedback();
+    try {
+      await reloadPlugins();
+      await Promise.all([refreshPlugins(), refreshSkills()]);
+      setNotice('Plugins reloaded and MCP servers resynced.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleClawSearch = async (event?: React.FormEvent) => {
+    event?.preventDefault();
+    if (!clawQuery.trim()) {
+      setError('Enter a ClawHub skill search.');
+      return;
+    }
+    setError('');
+    setClawLoading(true);
+    try {
+      const result = await searchClawHub(clawQuery.trim(), 15);
+      setClawEntries(result.entries);
+      if (result.entries.length === 0) setNotice(`No ClawHub skills matched "${clawQuery.trim()}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setClawLoading(false);
+    }
+  };
+
+  const handleClawInstall = async (entry: ClawHubSearchEntry) => {
+    clearFeedback();
+    setClawBusy(`${entry.owner}/${entry.slug}`);
+    try {
+      const { skill } = await installClawHubSkill(entry.slug, entry.owner);
+      await refreshSkills();
+      setNotice(`Installed ClawHub skill "${skill.name}" into Skills (${skill.filePath}).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setClawBusy(null);
+    }
+  };
+
+  const handleRevokeApproval = async (toolName: string) => {
+    clearFeedback();
+    try {
+      const result = await revokeApproval(toolName);
+      setApprovedTools(result.always);
+      setNotice(`Revoked always-allow for ${toolName}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <ModalDialog
       open={open}
@@ -436,9 +628,16 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
             </button>
             <button
               type="button"
+              className={`pill-btn ${tab === 'plugins' ? 'active' : ''}`}
+              onClick={() => setTab('plugins')}
+            >
+              Plugins ({plugins.length})
+            </button>
+            <button
+              type="button"
               className="pill-btn"
               onClick={() => void refreshAll()}
-              title="Refresh runs, skills, and automations"
+              title="Refresh runs, skills, automations, and plugins"
             >
               <RefreshCw size={12} aria-hidden="true" /> Refresh
             </button>
@@ -517,15 +716,34 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                                 type="button"
                                 className="mini-action-btn"
                                 disabled={busyRunId === run.id}
-                                onClick={() => void handleApprove(run.id, true)}
+                                onClick={() => void handleApprove(run.id, true, 'once')}
+                                title="Allow this one call only"
                               >
-                                <Check size={12} aria-hidden="true" /> Allow
+                                <Check size={12} aria-hidden="true" /> Allow once
+                              </button>
+                              <button
+                                type="button"
+                                className="mini-action-btn"
+                                disabled={busyRunId === run.id}
+                                onClick={() => void handleApprove(run.id, true, 'session')}
+                                title="Allow this tool for the rest of this server session"
+                              >
+                                <ShieldCheck size={12} aria-hidden="true" /> Session
+                              </button>
+                              <button
+                                type="button"
+                                className="mini-action-btn"
+                                disabled={busyRunId === run.id}
+                                onClick={() => void handleApprove(run.id, true, 'always')}
+                                title="Always allow this tool in future runs (manage in Plugins tab)"
+                              >
+                                Always
                               </button>
                               <button
                                 type="button"
                                 className="mini-action-btn btn-danger"
                                 disabled={busyRunId === run.id}
-                                onClick={() => void handleApprove(run.id, false)}
+                                onClick={() => void handleApprove(run.id, false, 'once')}
                               >
                                 <X size={12} aria-hidden="true" /> Deny
                               </button>
@@ -639,7 +857,10 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                       className={`agent-list-item${skillEditing === skill.dirName ? ' active' : ''}`}
                       onClick={() => void handleEditSkill(skill)}
                     >
-                      <strong>{skill.name}</strong>
+                      <strong>
+                        {skill.name}
+                        {skill.readOnly && <span className="plugin-badge">plugin</span>}
+                      </strong>
                       <span>{skill.description}</span>
                     </button>
                   ))}
@@ -667,7 +888,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                     onChange={(event) => setSkillDescription(event.target.value)}
                     placeholder="Use for an evening review of notes and reminders."
                     maxLength={200}
-                    disabled={skillBusy}
+                    disabled={skillBusy || skillReadOnly}
                   />
                   <label className="field-label" htmlFor="skill-body-input">
                     Instructions (Markdown)
@@ -679,18 +900,20 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                     value={skillBody}
                     onChange={(event) => setSkillBody(event.target.value)}
                     placeholder="# Daily review&#10;&#10;1. Read today's note.&#10;2. Check open reminders.&#10;3. Summarize."
-                    disabled={skillBusy}
+                    disabled={skillBusy || skillReadOnly}
                   />
                   <div className="inline-row">
-                    <button
-                      type="button"
-                      className="pill-btn active"
-                      onClick={() => void handleSaveSkill()}
-                      disabled={skillBusy || !skillName.trim() || !skillDescription.trim() || !skillBody.trim()}
-                    >
-                      <Save size={12} aria-hidden="true" /> Save skill
-                    </button>
-                    {skillEditing && (
+                    {!skillReadOnly && (
+                      <button
+                        type="button"
+                        className="pill-btn active"
+                        onClick={() => void handleSaveSkill()}
+                        disabled={skillBusy || !skillName.trim() || !skillDescription.trim() || !skillBody.trim()}
+                      >
+                        <Save size={12} aria-hidden="true" /> Save skill
+                      </button>
+                    )}
+                    {skillEditing && !skillReadOnly && (
                       <button
                         type="button"
                         className="mini-action-btn btn-danger"
@@ -702,8 +925,9 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                     )}
                   </div>
                   <p className="agent-hint">
-                    Skills are plain Markdown under <code>data/skills/</code>. The agent sees only the
-                    name and description until it calls <code>load_skill</code>.
+                    {skillReadOnly
+                      ? 'This skill comes from an installed plugin and is read-only. Disable or remove the plugin in the Plugins tab to unload it.'
+                      : 'Skills are plain Markdown under data/skills/. The agent sees only the name and description until it calls load_skill.'}
                   </p>
                 </section>
               </div>
@@ -889,6 +1113,254 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                   </article>
                 ))}
               </div>
+            </div>
+          )}
+
+          {tab === 'plugins' && (
+            <div className="agent-tab-panel">
+              <div className="inline-row plugin-section-head">
+                <h3 className="agent-section-title">Installed plugins</h3>
+                <button type="button" className="mini-action-btn" onClick={() => void handleReloadPlugins()}>
+                  <RefreshCw size={12} aria-hidden="true" /> Reload
+                </button>
+              </div>
+              <p className="agent-hint">
+                Plugins follow Hermes's portable agent-plugin layout: a plugin.json manifest, optional MCP
+                servers, and read-only skills. Installed plugins stay disabled until you enable them.
+              </p>
+              {plugins.length === 0 && (
+                <p className="agent-empty">No plugins installed yet. Install one from the Hermes catalog below.</p>
+              )}
+              <div className="plugin-list">
+                {plugins.map((plugin) => {
+                  const busy = pluginBusy === `toggle:${plugin.name}` || pluginBusy === `remove:${plugin.name}`;
+                  return (
+                    <article key={plugin.name} className="plugin-card">
+                      <div className="plugin-card-head">
+                        <div className="plugin-card-title">
+                          <Package size={14} aria-hidden="true" />
+                          <strong>{plugin.name}</strong>
+                          {plugin.version && <span className="plugin-meta">v{plugin.version}</span>}
+                          <span className={`plugin-badge ${plugin.enabled ? 'enabled' : ''}`}>
+                            {plugin.enabled ? 'enabled' : 'disabled'}
+                          </span>
+                        </div>
+                        <div className="inline-row">
+                          <button
+                            type="button"
+                            className="mini-action-btn"
+                            disabled={busy}
+                            onClick={() => void handleTogglePlugin(plugin)}
+                          >
+                            <Power size={12} aria-hidden="true" /> {plugin.enabled ? 'Disable' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            className="mini-action-btn btn-danger"
+                            disabled={busy}
+                            onClick={() => void handleRemovePlugin(plugin)}
+                            title="Archive plugin under data/plugins/.archive"
+                          >
+                            <Trash2 size={12} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                      {plugin.description && <p className="plugin-desc">{plugin.description}</p>}
+                      <div className="agent-run-meta">
+                        {plugin.author && <span>By {plugin.author}</span>}
+                        {plugin.source?.catalogName && <span>Catalog: {plugin.source.catalogName}</span>}
+                        {plugin.source?.kind === 'local' && <span>Local package</span>}
+                        <span>{plugin.skills.length} skill{plugin.skills.length === 1 ? '' : 's'}</span>
+                        <span>{plugin.mcpServers.length} MCP server{plugin.mcpServers.length === 1 ? '' : 's'}</span>
+                      </div>
+                      {plugin.error && (
+                        <div className="inline-error" role="alert">
+                          {plugin.error}
+                        </div>
+                      )}
+                      {plugin.skills.length > 0 && (
+                        <div className="plugin-detail">
+                          {plugin.skills.map((skill) => (
+                            <div key={skill.qualifiedName} className="plugin-skill-line">
+                              <code>{skill.qualifiedName}</code> — {skill.description}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {plugin.mcpServers.map((server) => (
+                        <div key={server.id} className="plugin-server-line">
+                          <div className="agent-run-meta">
+                            <span>MCP: {server.name}</span>
+                            <span>{server.transport}</span>
+                            <span>trust: {server.trust}</span>
+                            {server.mcpStatus && (
+                              <span>
+                                {server.mcpStatus.connected
+                                  ? `connected (${server.mcpStatus.tools.length} tools)`
+                                  : server.mcpStatus.error
+                                    ? `error: ${server.mcpStatus.error}`
+                                    : 'not connected'}
+                              </span>
+                            )}
+                          </div>
+                          {server.mcpStatus?.tools.length ? (
+                            <div className="plugin-detail">
+                              {server.mcpStatus.tools.map((tool) => (
+                                <div key={tool.name} className="plugin-skill-line">
+                                  <code>{tool.name}</code>
+                                  {tool.requireConfirm ? ' (asks approval)' : ''} — {tool.description || 'MCP tool'}
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                    </article>
+                  );
+                })}
+              </div>
+
+              <h3 className="agent-section-title">Hermes plugin catalog</h3>
+              <p className="agent-hint">
+                Search the same public catalog Hermes uses (Generated from the Hermes plugin catalog; pinned
+                commits, audited entries, and installs stay disabled until enabled).
+              </p>
+              <form
+                className="inline-row plugin-search-row"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void searchCatalog(catalogQuery, false);
+                }}
+              >
+                <input
+                  className="text-input"
+                  value={catalogQuery}
+                  onChange={(event) => setCatalogQuery(event.target.value)}
+                  placeholder="Search Hermes catalog (e.g. weather, github, memory)"
+                />
+                <button type="submit" className="pill-btn active" disabled={catalogLoading}>
+                  <Search size={12} aria-hidden="true" /> {catalogLoading ? 'Searching…' : 'Search'}
+                </button>
+                <button
+                  type="button"
+                  className="mini-action-btn"
+                  disabled={catalogLoading}
+                  onClick={() => void searchCatalog(catalogQuery, true)}
+                  title="Refresh cached catalog from Hermes"
+                >
+                  <RefreshCw size={12} aria-hidden="true" /> Refresh
+                </button>
+              </form>
+              {catalogMeta && (
+                <p className="agent-hint">
+                  Showing {catalogEntries.length} of {catalogMeta.total} matching entries
+                  {catalogMeta.generatedAt ? ` · catalog generated ${catalogMeta.generatedAt}` : ''}
+                  {catalogMeta.cached ? ' · cached' : ''}
+                  {catalogMeta.stale ? ' · stale cache (upstream refresh failed)' : ''}
+                </p>
+              )}
+              <div className="plugin-list">
+                {catalogEntries.map((entry) => (
+                  <article key={entry.name} className="plugin-card">
+                    <div className="plugin-card-head">
+                      <div className="plugin-card-title">
+                        <Package size={14} aria-hidden="true" />
+                        <strong>{entry.name}</strong>
+                        {entry.portable && <span className="plugin-badge enabled">portable</span>}
+                        {entry.removed && <span className="plugin-badge">removed</span>}
+                        {entry.version && <span className="plugin-meta">v{entry.version}</span>}
+                      </div>
+                      <button
+                        type="button"
+                        className="mini-action-btn"
+                        disabled={pluginBusy === `install:${entry.name}`}
+                        onClick={() => void handleInstallPlugin(entry.name)}
+                      >
+                        <Download size={12} aria-hidden="true" />{' '}
+                        {pluginBusy === `install:${entry.name}` ? 'Installing…' : 'Install'}
+                      </button>
+                    </div>
+                    {entry.description && <p className="plugin-desc">{entry.description}</p>}
+                    <div className="agent-run-meta">
+                      {entry.category && <span>Category: {entry.category}</span>}
+                      {entry.maintainer && <span>Maintainer: {entry.maintainer}</span>}
+                      {entry.repo && <span>{entry.repo}</span>}
+                      {entry.sha && <span>{entry.sha.slice(0, 10)}</span>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              <h3 className="agent-section-title">ClawHub skill marketplace</h3>
+              <p className="agent-hint">
+                Search OpenClaw's ClawHub skills. Installing downloads the skill archive and saves it under
+                data/skills/ as a normal local skill (existing local skill with the same name is archived first).
+              </p>
+              <form className="inline-row plugin-search-row" onSubmit={(event) => void handleClawSearch(event)}>
+                <input
+                  className="text-input"
+                  value={clawQuery}
+                  onChange={(event) => setClawQuery(event.target.value)}
+                  placeholder="Search ClawHub skills (e.g. weather, github, todo)"
+                />
+                <button type="submit" className="pill-btn active" disabled={clawLoading}>
+                  <Globe size={12} aria-hidden="true" /> {clawLoading ? 'Searching…' : 'Search ClawHub'}
+                </button>
+              </form>
+              <div className="plugin-list">
+                {clawEntries.map((entry) => {
+                  const busyKey = `${entry.owner}/${entry.slug}`;
+                  return (
+                    <article key={busyKey} className="plugin-card">
+                      <div className="plugin-card-head">
+                        <div className="plugin-card-title">
+                          <strong>{entry.displayName}</strong>
+                          <span className="plugin-meta">{entry.owner}/{entry.slug}</span>
+                          {entry.official && <span className="plugin-badge enabled">official</span>}
+                          {entry.version && <span className="plugin-meta">v{entry.version}</span>}
+                        </div>
+                        <button
+                          type="button"
+                          className="mini-action-btn"
+                          disabled={clawBusy === busyKey}
+                          onClick={() => void handleClawInstall(entry)}
+                        >
+                          <Download size={12} aria-hidden="true" />{' '}
+                          {clawBusy === busyKey ? 'Installing…' : 'Install skill'}
+                        </button>
+                      </div>
+                      {entry.summary && <p className="plugin-desc">{entry.summary}</p>}
+                      <div className="agent-run-meta">
+                        {typeof entry.downloads === 'number' && <span>{entry.downloads.toLocaleString()} downloads</span>}
+                        {entry.categories?.length ? <span>{entry.categories.join(', ')}</span> : null}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              <h3 className="agent-section-title">Always-allowed tools</h3>
+              <p className="agent-hint">
+                Tools you approved with Always. Revoke any tool here to make the agent ask for approval again.
+              </p>
+              {approvedTools.length === 0 ? (
+                <p className="agent-empty">No always-allowed tools yet.</p>
+              ) : (
+                <div className="plugin-list">
+                  {approvedTools.map((toolName) => (
+                    <div key={toolName} className="plugin-card plugin-approved-row">
+                      <code>{toolName}</code>
+                      <button
+                        type="button"
+                        className="mini-action-btn btn-danger"
+                        onClick={() => void handleRevokeApproval(toolName)}
+                      >
+                        Revoke
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

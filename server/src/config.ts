@@ -20,6 +20,11 @@ export const LAN_DEVICES_PATH = path.join(DATA_DIR, 'lan-devices.json');
 export const AGENT_DIR = path.join(DATA_DIR, 'agent');
 export const AGENT_RUNS_DIR = path.join(AGENT_DIR, 'runs');
 export const AUTOMATIONS_PATH = path.join(DATA_DIR, 'automations.json');
+export const PLUGINS_DIR = path.join(DATA_DIR, 'plugins');
+export const PLUGIN_DATA_DIR = path.join(DATA_DIR, 'plugin-data');
+export const PLUGIN_STATE_PATH = path.join(DATA_DIR, 'plugins-state.json');
+export const PLUGIN_CATALOG_CACHE_PATH = path.join(DATA_DIR, 'plugin-catalog-cache.json');
+export const APPROVALS_PATH = path.join(DATA_DIR, 'approvals.json');
 
 export type NotificationSound = 'chime' | 'bell' | 'soft-ping' | 'none';
 export type GrowthFeedbackMode = 'review' | 'auto-summary' | 'quiet';
@@ -76,8 +81,10 @@ export interface McpServerConfig {
   command?: string;
   args?: string[];
   env?: Record<string, string>;
+  cwd?: string;
   url?: string;
   headers?: Record<string, string>;
+  pluginName?: string;
   enabledTools: Record<string, boolean>;
   toolConfirmOverrides: Record<string, boolean>;
 }
@@ -319,8 +326,12 @@ export function sanitizeMcpConfig(raw: Partial<McpConfig>): McpConfig {
         command: typeof s.command === 'string' ? s.command.trim() : undefined,
         args: Array.isArray(s.args) ? s.args.map(String) : undefined,
         env,
+        cwd: typeof s.cwd === 'string' ? s.cwd.trim() : undefined,
         url: typeof s.url === 'string' ? s.url.trim() : undefined,
         headers,
+        ...(typeof s.pluginName === 'string' && s.pluginName.trim()
+          ? { pluginName: s.pluginName.trim() }
+          : {}),
         enabledTools,
         toolConfirmOverrides
       };
