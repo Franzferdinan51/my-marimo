@@ -80,6 +80,7 @@ export class OmniVideoCapture {
     if (source === 'camera') {
       const settings = stream.getVideoTracks()[0]?.getSettings?.() as MediaTrackSettings & {
         facingMode?: string;
+        deviceId?: string;
       };
       const label = stream.getVideoTracks()[0]?.label ?? '';
       const detected = settings?.facingMode;
@@ -90,8 +91,35 @@ export class OmniVideoCapture {
       } else if (/front|user|facetime/i.test(label)) {
         this.facing = 'user';
       }
+      // Some installed PWAs ignore facingMode entirely; if the label already
+      // proves we got the wrong lens, try the matching labelled device first
+      // instead of opening every camera on the machine.
+      if (this.facing !== facing && detected !== facing) {
+        try {
+          const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+            (device) => device.kind === 'videoinput' && device.deviceId
+          );
+          const faceRe =
+            facing === 'environment' ? /back|rear|environment/i : /front|user|facetime/i;
+          const preferred = devices.find(
+            (device) =>
+              device.deviceId !== settings?.deviceId && faceRe.test(device.label || '')
+          );
+          if (preferred) {
+            const trial = await navigator.mediaDevices.getUserMedia({
+              video: { deviceId: { exact: preferred.deviceId }, width: { ideal: 640 }, height: { ideal: 480 } },
+              audio: false
+            });
+            for (const oldTrack of stream.getTracks()) oldTrack.stop();
+            stream = trial;
+            this.stream = trial;
+            this.facing = facing;
+          }
+        } catch {
+          // Keep the usable initial stream; the full capability scan below will try devices.
+        }
+      }
     }
-    this.stream = stream;
     if (options.onEnded) {
       for (const track of stream.getVideoTracks()) {
         track.addEventListener(
