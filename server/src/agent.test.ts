@@ -174,6 +174,17 @@ describe('agent loop', () => {
     assert.equal(calls, 2);
   });
 
+  it('exposes delegate_task only in agent runs and keeps extra builtins available', async () => {
+    const { getBuiltinTools } = await import('./tools.js');
+    const namesWithContext = getBuiltinTools({ runSubagent: async () => 'ok' }).map((t) => t.name);
+    assert.ok(namesWithContext.includes('create_skill'));
+    assert.ok(namesWithContext.includes('schedule_automation'));
+    assert.ok(namesWithContext.includes('list_automations'));
+    assert.ok(namesWithContext.includes('delegate_task'));
+    const namesWithoutContext = getBuiltinTools().map((t) => t.name);
+    assert.ok(!namesWithoutContext.includes('delegate_task'));
+  });
+
   it('builds an agent prompt with mode rules and tool specs', () => {
     const prompt = buildAgentSystemPrompt('BASE', [tool('echo', async () => 'ok')], {
       maxSteps: 5
