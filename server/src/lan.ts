@@ -11,6 +11,8 @@ const execFileAsync = promisify(execFile);
 
 export const LAN_CERT_PATH = path.join(CERTS_DIR, 'lan-cert.pem');
 export const LAN_KEY_PATH = path.join(CERTS_DIR, 'lan-key.pem');
+export const LAN_CA_CERT_PATH = path.join(CERTS_DIR, 'lan-ca.pem');
+export const LAN_CA_KEY_PATH = path.join(CERTS_DIR, 'lan-ca-key.pem');
 export const LAN_COOKIE_NAME = 'marimo_lan_token';
 
 export const LAN_ADMIN_PREFIXES = [
@@ -141,22 +143,43 @@ export function extractTokenFromRequest(req: IncomingMessage): string | null {
 
 export async function ensureLanCertificate(): Promise<{ cert: Buffer; key: Buffer; certPath: string }> {
   try {
-    const [cert, key] = await Promise.all([
+    const [cert, key, caCert] = await Promise.all([
       fs.readFile(LAN_CERT_PATH),
-      fs.readFile(LAN_KEY_PATH)
+      fs.readFile(LAN_KEY_PATH),
+      fs.readFile(LAN_CA_CERT_PATH)
     ]);
-    if (cert.length > 0 && key.length > 0) {
+    if (cert.length > 0 && key.length > 0 && caCert.length > 0) {
       return { cert, key, certPath: LAN_CERT_PATH };
     }
   } catch {
-    // Generate below
+    // Generate a local CA and server certificate below
   }
 
   await fs.mkdir(CERTS_DIR, { recursive: true });
   const ips = getLanIps();
   const sanEntries = ['DNS:localhost', 'IP:127.0.0.1', ...ips.map((ip) => `IP:${ip}`)].join(',');
+  const tmpDir = await fs.mkdtemp(path.join(CERTS_DIR, '.certgen-'));
+  const caKeyTmp = path.join(tmpDir, 'ca-key.pem');
+  const caCertTmp = path.join(tmpDir, 'ca-cert.pem');
+  const leafKeyTmp = path.join(tmpDir, 'leaf-key.pem');
+  const leafCsrTmp = path.join(tmpDir, 'leaf.csr');
+  const leafCertTmp = path.join(tmpDir, 'leaf-cert.pem');
+  const extFile = path.join(tmpDir, 'leaf-ext.cnf');
 
   try {
+    await fs.writeFile(
+      extFile,
+      [
+        'basicConstraints=critical,CA:FALSE',
+        'keyUsage=critical,digitalSignature',
+        'extendedKeyUsage=serverAuth',
+        `subjectAltName=${sanEntries}`,
+        'subjectKeyIdentifier=hash',
+        'authorityKeyIdentifier=keyid,issuer',
+        ''
+      ].join('\n')
+    );
+    // Long-lived local root CA. The user installs/trusts this on phones once.
     await execFileAsync(
       'openssl',
       [
@@ -168,23 +191,81 @@ export async function ensureLanCertificate(): Promise<{ cert: Buffer; key: Buffe
         'ec_paramgen_curve:prime256v1',
         '-nodes',
         '-keyout',
-        LAN_KEY_PATH,
+        caKeyTmp,
         '-out',
-        LAN_CERT_PATH,
+        caCertTmp,
         '-days',
-        '825',
+        '3650',
+        '-sha256',
         '-subj',
-        '/CN=My Marimo Local',
+        '/CN=My Marimo Local CA',
         '-addext',
-        `subjectAltName=${sanEntries}`
+        'basicConstraints=critical,CA:TRUE',
+        '-addext',
+        'keyUsage=critical,keyCertSign,cRLSign',
+        '-addext',
+        'subjectKeyIdentifier=hash'
       ],
       { timeout: 10_000 }
     );
-    await fs.chmod(LAN_KEY_PATH, 0o600).catch(() => {});
+    // Server leaf certificate: <=398 days, serverAuth EKU, SAN with LAN IPs.
+    await execFileAsync(
+      'openssl',
+      [
+        'req',
+        '-new',
+        '-newkey',
+        'ec',
+        '-pkeyopt',
+        'ec_paramgen_curve:prime256v1',
+        '-nodes',
+        '-keyout',
+        leafKeyTmp,
+        '-out',
+        leafCsrTmp,
+        '-subj',
+        '/CN=My Marimo Local'
+      ],
+      { timeout: 10_000 }
+    );
+    await execFileAsync(
+      'openssl',
+      [
+        'x509',
+        '-req',
+        '-in',
+        leafCsrTmp,
+        '-CA',
+        caCertTmp,
+        '-CAkey',
+        caKeyTmp,
+        '-CAcreateserial',
+        '-out',
+        leafCertTmp,
+        '-days',
+        '397',
+        '-sha256',
+        '-extfile',
+        extFile
+      ],
+      { timeout: 10_000 }
+    );
+    await Promise.all([
+      fs.copyFile(caCertTmp, LAN_CA_CERT_PATH),
+      fs.copyFile(caKeyTmp, LAN_CA_KEY_PATH),
+      fs.copyFile(leafKeyTmp, LAN_KEY_PATH),
+      fs.copyFile(leafCertTmp, LAN_CERT_PATH)
+    ]);
+    await Promise.all([
+      fs.chmod(LAN_CA_KEY_PATH, 0o600).catch(() => {}),
+      fs.chmod(LAN_KEY_PATH, 0o600).catch(() => {})
+    ]);
   } catch (err) {
     throw new Error(
-      `Could not generate self-signed LAN certificate (is openssl installed?): ${err instanceof Error ? err.message : String(err)}`
+      `Could not generate LAN certificate (is openssl installed?): ${err instanceof Error ? err.message : String(err)}`
     );
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 
   const [cert, key] = await Promise.all([
@@ -192,6 +273,60 @@ export async function ensureLanCertificate(): Promise<{ cert: Buffer; key: Buffe
     fs.readFile(LAN_KEY_PATH)
   ]);
   return { cert, key, certPath: LAN_CERT_PATH };
+}
+
+export async function readLanCaCertificate(): Promise<string> {
+  await ensureLanCertificate();
+  return fs.readFile(LAN_CA_CERT_PATH, 'utf8');
+}
+
+/** Build an unsigned iOS configuration profile that installs the local CA root. */
+export function buildIosCaProfile(caCertPem: string): string {
+  const der = new crypto.X509Certificate(caCertPem).raw;
+  const base64 = der.toString('base64');
+  const wrapped = base64.replace(/(.{64})/g, '$1\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadCertificateFileName</key>
+      <string>my-marimo-local-ca.pem</string>
+      <key>PayloadDescription</key>
+      <string>My Marimo local HTTPS root certificate</string>
+      <key>PayloadDisplayName</key>
+      <string>My Marimo Local CA</string>
+      <key>PayloadIdentifier</key>
+      <string>local.marimo.ca.cert</string>
+      <key>PayloadType</key>
+      <string>com.apple.security.root</string>
+      <key>PayloadUUID</key>
+      <string>6D794D61-7269-6D6F-4C6F-63616C434101</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadContent</key>
+      <data>
+${wrapped}
+      </data>
+    </dict>
+  </array>
+  <key>PayloadDisplayName</key>
+  <string>My Marimo Local CA</string>
+  <key>PayloadDescription</key>
+  <string>Lets this iPhone trust your private My Marimo LAN HTTPS server and installed Home Screen app.</string>
+  <key>PayloadIdentifier</key>
+  <string>local.marimo.ca.profile</string>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>6D794D61-7269-6D6F-4C6F-63616C434100</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>
+`;
 }
 
 export class LanAuthManager {

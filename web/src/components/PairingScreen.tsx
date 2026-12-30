@@ -75,6 +75,23 @@ export const PairingScreen: React.FC<PairingScreenProps> = ({ onPaired }) => {
 
         {error && <p className="form-error" role="alert">{error}</p>}
 
+        {typeof navigator !== 'undefined' && /iPhone|iPad/i.test(navigator.userAgent || '') && (
+          <details className="advanced-details">
+            <summary>Installing the Home Screen app shows &quot;untrusted&quot;?</summary>
+            <p className="muted-text">
+              Install the local trust profile once before adding My Marimo to your Home Screen:
+            </p>
+            <ol className="cert-steps">
+              <li>
+                <a href="/api/lan/ca.mobileconfig">Download the My Marimo trust profile</a> and allow it.
+              </li>
+              <li>Install it in <strong>Settings → General → VPN &amp; Device Management</strong>.</li>
+              <li>Enable full trust in <strong>Settings → General → About → Certificate Trust Settings</strong>.</li>
+              <li>Reopen Safari, load My Marimo, pair, then add it to the Home Screen.</li>
+            </ol>
+          </details>
+        )}
+
         <button
           type="submit"
           className="btn-primary pairing-submit"

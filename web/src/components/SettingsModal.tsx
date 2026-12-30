@@ -774,6 +774,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <li><strong>Android / Chrome:</strong> Tap <em>Advanced</em> → <em>Proceed to address (unsafe)</em>.</li>
                           </ul>
                         </details>
+
+                        <details className="advanced-details" open>
+                          <summary>iPhone Home Screen app says &quot;untrusted&quot;?</summary>
+                          <p className="muted-text">
+                            An installed iPhone home screen app will not let you continue past an untrusted certificate. Install this trust profile once in Safari, then enable full trust:
+                          </p>
+                          <ol className="cert-steps">
+                            <li>
+                              On the iPhone, open{' '}
+                              <a
+                                className="mono-url"
+                                href={`${primaryLanUrl.replace(/\/$/, '')}/api/lan/ca.mobileconfig`}
+                              >
+                                {primaryLanUrl.replace(/\/$/, '')}/api/lan/ca.mobileconfig
+                              </a>{' '}
+                              in Safari and allow the profile download.
+                            </li>
+                            <li>Open <strong>Settings → General → VPN &amp; Device Management → My Marimo Local CA</strong> and install it.</li>
+                            <li>Go to <strong>Settings → General → About → Certificate Trust Settings</strong> and turn on full trust for <strong>My Marimo Local CA</strong>.</li>
+                            <li>Reopen the My Marimo Home Screen app (you may need to pair it again with a fresh code).</li>
+                          </ol>
+                        </details>
                       </div>
                     </div>
 

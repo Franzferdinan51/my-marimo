@@ -28,10 +28,12 @@ import {
 import {
   LAN_COOKIE_NAME,
   LanAuthManager,
+  buildIosCaProfile,
   ensureLanCertificate,
   getAllowedLanOrigins,
   getLanIps,
-  isLanAdminRoute
+  isLanAdminRoute,
+  readLanCaCertificate
 } from './lan.js';
 import { cleanupStaleLlamaServer } from './lifecycle.js';
 import { McpManager } from './mcp.js';
@@ -275,7 +277,13 @@ function isLanRequest(req: http.IncomingMessage): boolean {
   return activeLanPort !== null && localPort === activeLanPort;
 }
 
-const LAN_PUBLIC_PATHS = new Set(['/api/health', '/api/lan/pair/verify', '/api/lan/session']);
+const LAN_PUBLIC_PATHS = new Set([
+  '/api/health',
+  '/api/lan/pair/verify',
+  '/api/lan/session',
+  '/api/lan/ca.crt',
+  '/api/lan/ca.mobileconfig'
+]);
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;
@@ -326,6 +334,30 @@ app.use(async (req, res, next) => {
 });
 
 // ── Health & Omni Status ───────────────────────────────────────────────────
+
+// Public certificate downloads so phones can trust the local LAN HTTPS cert
+// (needed before pairing and required by installed iOS Home Screen apps).
+app.get('/api/lan/ca.crt', async (_req, res) => {
+  try {
+    const pem = await readLanCaCertificate();
+    res.setHeader('Content-Type', 'application/x-x509-ca-cert');
+    res.setHeader('Content-Disposition', 'attachment; filename="MyMarimoLocalCA.crt"');
+    res.send(pem);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Certificate unavailable.' });
+  }
+});
+
+app.get('/api/lan/ca.mobileconfig', async (_req, res) => {
+  try {
+    const pem = await readLanCaCertificate();
+    res.setHeader('Content-Type', 'application/x-apple-aspen-config');
+    res.setHeader('Content-Disposition', 'attachment; filename="MyMarimoLocalCA.mobileconfig"');
+    res.send(buildIosCaProfile(pem));
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Profile unavailable.' });
+  }
+});
 
 app.post('/api/admin/restart', (req, res) => {
   if (isLanRequest(req)) {
