@@ -59,14 +59,18 @@ sections and voice; leave untouched prose alone.
 - `server/src/lifecycle.ts`: PID file helpers and stale `llama-omni-server` orphan cleanup.
 - `server/src/reflection.ts`: Conversation reflection via `turn_based` WS runner with deterministic transcript-summary fallback when busy or offline.
 - `server/src/chats.ts`: Persistent conversation threads (`data/chats/*.json`) with `mode` (`voice`/`omni`/`text`) and ranked search.
-- `server/src/tools.ts`: Built-in memory, note listing, reminder (including snooze), photo snapshot, and skill tools plus MCP tool exposure.
+- `server/src/agent.ts`: persistent agent runs (`data/agent/runs/`), 8-step tool loop, confirmation pause/resume, serialized approvals and cancellation, subagent delegation, boot-time interrupted-run recovery, and agent system-prompt builder.
+- `server/src/automations.ts`: scheduled automation CRUD/validation (`interval`/`daily`/`once`), 30-second scheduler, serialized `automations.json` updates, at-most-once claiming, and stale-run recovery.
+- `server/src/builtin-extra-tools.ts`: agent tools `create_skill`, `schedule_automation`, `list_automations`, and `delegate_task`.
+- `server/src/skills.ts`: `data/skills/*/SKILL.md` frontmatter scanner, loader, authoring/archiving helpers, and prompt catalog.
+- `server/src/tools.ts`: Built-in memory, note listing, reminder (including snooze), photo snapshot, skill, and automation tools plus MCP tool exposure.
 - `server/src/photos.ts`: Safe base64 JPEG/PNG snapshot storage under `data/photos/`, timestamped slugged filenames, optional daily-note logging, and strict filename validation.
-- `server/src/skills.ts`: `data/skills/*/SKILL.md` frontmatter scanner and on-demand loader.
 - `server/src/reminders.ts`: `@YYYY-MM-DD HH:MM` due reminder checks, state deduplication, snooze, and grounded greeting.
 - `server/src/mcp.ts`: MCP client manager for stdio and Streamable HTTP.
 - `server/src/memory.ts`: Markdown memory files (`SOUL.md`, `MEMORY.md`, `VOICE.md`, `REMINDERS.md`), daily notes, ranked search, `buildSystemPrompt`, `buildOmniSystemPrompt`, and `getAssistantStats` (with `getCompanionStats` alias).
 - `server/src/config.ts`: Omni-first settings and MCP config types, defaults, sanitizers, and `toPublicSettings` key masking.
-- `web/src/App.tsx`: Thin SPA shell wiring `LiveStage`, `PairingScreen`, `MemoryDrawer`, `SettingsModal`, `OnboardingModal`, due-reminder polling, and Light/Dark Moss themes.
+- `web/src/App.tsx`: Thin SPA shell wiring `LiveStage`, `PairingScreen`, `MemoryDrawer`, `AgentDrawer`, `SettingsModal`, `OnboardingModal`, due-reminder polling, and Light/Dark Moss themes.
+- `web/src/components/AgentDrawer.tsx`: Agent workspace drawer with Runs (goal form, step timeline, Allow/Deny approvals, cancel/delete), Skills authoring/archive, and Automations (create, run now, pause/resume, delete).
 - `web/src/components/LiveStage.tsx`: Original adaptive pond stage with living `MarimoOrb`, camera/screen pip, fading live captions, floating bottom dock, slide-over Sessions drawer, inline composer/transcript sheet, tool confirmation card, and Help modal.
 - `web/src/components/MarimoOrb.tsx`: Audio-reactive glass terrarium moss-ball presence (`marimo-logo.png` floating in dual-layer canvas water with swooshing slosh physics, synthesizer surface waves, rising oxygen bubbles, and reduced-motion static fallback).
 - `web/src/components/PairingScreen.tsx`: Mobile-friendly 6-digit PIN pairing gate for LAN HTTPS clients.
