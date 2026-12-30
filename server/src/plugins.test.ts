@@ -146,3 +146,49 @@ describe('PluginRegistry', () => {
     }
   });
 });
+
+describe('echo-backend example plugin', () => {
+  it('loads through the external loader and answers a real text turn through the bridge', async () => {
+    const examplesDir = new URL('../../plugins/examples', import.meta.url).pathname;
+    const registry = new PluginRegistry();
+    const loadResult = await registry.loadExternalPlugins(examplesDir);
+    assert.deepEqual(loadResult.errors, []);
+    assert.ok(loadResult.loaded.includes('echo-backend'));
+
+    const echoServerUrl = new URL(
+      '../../plugins/examples/echo-backend/echo-server.mjs',
+      import.meta.url
+    ).href;
+    const { createEchoServer } = (await import(echoServerUrl)) as {
+      createEchoServer: () => {
+        listen: (port?: number) => Promise<number>;
+        close: () => Promise<void>;
+      };
+    };
+    const echo = createEchoServer();
+    const port = await echo.listen();
+    try {
+      const { OmniBridgeManager } = await import('./omni-bridge.js');
+      const { McpManager } = await import('./mcp.js');
+      const settings: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        plugins: { 'echo-backend': { url: `ws://127.0.0.1:${port}` } }
+      };
+      registry.setState({ activeBackend: 'echo-backend', disabled: [] });
+      const bridge = new OmniBridgeManager({
+        loadSettings: async () => settings,
+        loadMcpConfig: async () => ({ servers: [] }),
+        mcpManager: new McpManager(),
+        getManagedEngineUrl: () => null,
+        pluginRegistry: registry
+      });
+      const reply = await bridge.runTextTurn(
+        [{ role: 'user', content: 'ping from the smoke test' }],
+        { systemPrompt: 'You are an echo.' }
+      );
+      assert.equal(reply, 'ping from the smoke test');
+    } finally {
+      await echo.close();
+    }
+  });
+});
