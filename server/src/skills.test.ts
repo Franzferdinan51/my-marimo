@@ -112,6 +112,30 @@ describe('skill authoring', () => {
     assert.equal(await loadSkillByName('legacy_skill'), null);
   });
 
+  it('updates an existing skill in place when its folder name is not a slug', async () => {
+    const dir = path.join(tmpDir, 'skills/legacy_skill');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, 'SKILL.md'),
+      '---\nname: Legacy Name\ndescription: Legacy desc\n---\n\nOld body.\n',
+      'utf8'
+    );
+    const saved = await saveSkill({
+      name: 'legacy_skill',
+      description: 'Updated desc',
+      body: 'Updated body.'
+    });
+    assert.equal(saved.created, false);
+    assert.equal(saved.skill.dirName, 'legacy_skill');
+    assert.equal(saved.skill.filePath, 'skills/legacy_skill/SKILL.md');
+    const skills = await listSkills();
+    assert.equal(skills.length, 1);
+    assert.equal(skills[0].dirName, 'legacy_skill');
+    assert.equal(skills[0].description, 'Updated desc');
+    const dirs = await fs.readdir(path.join(tmpDir, 'skills'));
+    assert.deepEqual(dirs.filter((name) => !name.startsWith('.')), ['legacy_skill']);
+  });
+
   it('formats installed skills into a prompt catalog', async () => {
     await saveSkill({ name: 'catalog-test', description: 'Catalog entry', body: 'Steps.' });
     const catalog = formatSkillCatalog(await listSkills());

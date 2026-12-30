@@ -265,7 +265,12 @@ export interface SaveSkillResult {
  * Writes atomically and rejects unsafe slugs, symlinked targets, and oversized bodies.
  */
 export async function saveSkill(input: SaveSkillInput): Promise<SaveSkillResult> {
-  const dirName = normalizeSkillSlug(input.name);
+  const requested = input.name.trim();
+  let dirName = normalizeSkillSlug(input.name);
+  if (dirName && isSafeSkillSegment(requested)) {
+    const existingPath = await resolveContainedSkillPath(requested);
+    if (existingPath) dirName = requested;
+  }
   if (!dirName) {
     throw new Error('Skill name must contain at least one letter or number (a-z, 0-9, hyphens).');
   }
