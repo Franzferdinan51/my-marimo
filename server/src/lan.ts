@@ -335,6 +335,81 @@ export async function ensureLanCertificate(): Promise<{ cert: Buffer; key: Buffe
   return { cert, key, certPath: LAN_CERT_PATH };
 }
 
+export interface TailscaleCertificate {
+  cert: Buffer;
+  key: Buffer;
+}
+
+const LAN_TS_CERT_PATH = path.join(CERTS_DIR, 'lan-tailscale-cert.pem');
+const LAN_TS_KEY_PATH = path.join(CERTS_DIR, 'lan-tailscale-key.pem');
+
+function tailscaleCertUsable(certPem: Buffer, keyPem: Buffer, hostname: string): boolean {
+  try {
+    const x509 = new crypto.X509Certificate(certPem);
+    const expiresAt = new Date(x509.validTo).getTime();
+    if (!Number.isFinite(expiresAt) || expiresAt - Date.now() < 14 * 24 * 60 * 60 * 1000) {
+      return false;
+    }
+    if (!x509.subjectAltName?.split(',').map((part) => part.trim()).includes(`DNS:${hostname}`)) {
+      return false;
+    }
+    const certPub = x509.publicKey.export({ type: 'spki', format: 'der' });
+    const keyPub = crypto
+      .createPublicKey(crypto.createPrivateKey(keyPem))
+      .export({ type: 'spki', format: 'der' });
+    return certPub.equals(keyPub);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fetch (or reuse) a Let's Encrypt certificate from Tailscale for the host's
+ * MagicDNS name. Returns null when Tailscale HTTPS is unavailable, in which
+ * case the local CA certificate remains the fallback.
+ */
+export async function ensureTailscaleCertificate(): Promise<TailscaleCertificate | null> {
+  await refreshTailscaleInfo();
+  const hostname = getTailscaleDnsName();
+  if (!hostname) return null;
+
+  try {
+    const [certPem, keyPem] = await Promise.all([
+      fs.readFile(LAN_TS_CERT_PATH),
+      fs.readFile(LAN_TS_KEY_PATH)
+    ]);
+    if (tailscaleCertUsable(certPem, keyPem, hostname)) {
+      return { cert: certPem, key: keyPem };
+    }
+  } catch {
+    // Fetch a fresh Tailscale certificate below.
+  }
+
+  await fs.mkdir(CERTS_DIR, { recursive: true });
+  const tmpDir = await fs.mkdtemp(path.join(CERTS_DIR, '.tscert-'));
+  const certTmp = path.join(tmpDir, 'cert.pem');
+  const keyTmp = path.join(tmpDir, 'key.pem');
+  try {
+    await execFileAsync(
+      'tailscale',
+      ['cert', '--cert-file', certTmp, '--key-file', keyTmp, hostname],
+      { timeout: 20_000 }
+    );
+    const [certPem, keyPem] = await Promise.all([fs.readFile(certTmp), fs.readFile(keyTmp)]);
+    if (!tailscaleCertUsable(certPem, keyPem, hostname)) return null;
+    await Promise.all([
+      fs.copyFile(certTmp, LAN_TS_CERT_PATH),
+      fs.copyFile(keyTmp, LAN_TS_KEY_PATH)
+    ]);
+    await fs.chmod(LAN_TS_KEY_PATH, 0o600).catch(() => {});
+    return { cert: certPem, key: keyPem };
+  } catch {
+    return null;
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function readLanCaCertificate(): Promise<string> {
   await ensureLanCertificate();
   return fs.readFile(LAN_CA_CERT_PATH, 'utf8');

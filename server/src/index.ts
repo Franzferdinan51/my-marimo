@@ -25,11 +25,13 @@ import {
   type AppSettings,
   type McpConfig
 } from './config.js';
+import tls from 'node:tls';
 import {
   LAN_COOKIE_NAME,
   LanAuthManager,
   buildIosCaProfile,
   ensureLanCertificate,
+  ensureTailscaleCertificate,
   getAllowedLanOrigins,
   getLanIps,
   getTailscaleDnsName,
@@ -511,7 +513,27 @@ async function startLanServer(port: number): Promise<void> {
   if (lanServer && activeLanPort === port) return;
   await stopLanServer();
   const { cert, key } = await ensureLanCertificate();
-  const server = https.createServer({ cert, key }, app);
+  // Prefer a publicly trusted Tailscale (Let's Encrypt) certificate when the
+  // client connects through the MagicDNS hostname; keep the local CA leaf for
+  // LAN IPs and localhost via SNI.
+  const tailscaleCert = await ensureTailscaleCertificate();
+  const tlsOptions: https.ServerOptions = { cert, key };
+  if (tailscaleCert) {
+    const localContext = tls.createSecureContext({ cert, key });
+    const tailscaleContext = tls.createSecureContext({
+      cert: tailscaleCert.cert,
+      key: tailscaleCert.key
+    });
+    const tailscaleHost = getTailscaleDnsName();
+    tlsOptions.SNICallback = (servername, callback) => {
+      if (tailscaleHost && servername.toLowerCase() === tailscaleHost) {
+        callback(null, tailscaleContext);
+      } else {
+        callback(null, localContext);
+      }
+    };
+  }
+  const server = https.createServer(tlsOptions, app);
   server.on('upgrade', async (req, socket, head) => {
     const device = await lanAuth.verifyRequestToken(req);
     if (!device) {
