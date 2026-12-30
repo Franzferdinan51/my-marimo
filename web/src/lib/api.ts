@@ -518,6 +518,17 @@ export interface AgentRun {
   cancelRequested?: boolean;
 }
 
+export interface SkillRequirements {
+  env: string[];
+  bins: string[];
+  anyBins: string[];
+  config: string[];
+  os: string[];
+  always: boolean;
+  primaryEnv?: string;
+  envVars: Array<{ name: string; required: boolean; description?: string }>;
+}
+
 export interface SkillMetadata {
   name: string;
   description: string;
@@ -527,6 +538,9 @@ export interface SkillMetadata {
   source?: 'local' | 'plugin';
   pluginName?: string;
   readOnly?: boolean;
+  eligible?: boolean;
+  missingRequirements?: string[];
+  requirements?: SkillRequirements;
 }
 
 export interface SkillDetail {
@@ -538,6 +552,9 @@ export interface SkillDetail {
   source?: 'local' | 'plugin';
   pluginName?: string;
   readOnly?: boolean;
+  eligible?: boolean;
+  missingRequirements?: string[];
+  requirements?: SkillRequirements;
 }
 
 export interface PluginMcpServerInfo {
@@ -627,7 +644,8 @@ export interface ClawHubInstallResult {
 export type AutomationSchedule =
   | { kind: 'interval'; minutes: number }
   | { kind: 'daily'; time: string }
-  | { kind: 'once'; at: string };
+  | { kind: 'once'; at: string }
+  | { kind: 'cron'; expression: string };
 
 export interface Automation {
   id: string;

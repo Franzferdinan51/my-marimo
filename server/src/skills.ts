@@ -8,6 +8,12 @@ import {
   parseSkillMarkdown
 } from './skill-format.js';
 import { listPluginSkills, loadPluginSkill } from './plugins.js';
+import { loadSettings } from './config.js';
+import {
+  evaluateSkillEligibility,
+  parseSkillRequirements,
+  type SkillRequirements
+} from './skill-requirements.js';
 
 export {
   capSkillBody,
@@ -25,6 +31,9 @@ export interface SkillMetadata {
   source?: 'local' | 'plugin';
   pluginName?: string;
   readOnly?: boolean;
+  eligible?: boolean;
+  missingRequirements?: string[];
+  requirements?: SkillRequirements;
 }
 
 export interface ParsedSkill extends SkillMetadata {
@@ -94,6 +103,7 @@ export async function listSkills(): Promise<SkillMetadata[]> {
     .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b));
 
+  const settings = await loadSettings().catch(() => ({}));
   for (const dirName of sortedDirs) {
     const skillPath = await resolveContainedSkillPath(dirName);
     if (!skillPath) continue;
@@ -105,12 +115,24 @@ export async function listSkills(): Promise<SkillMetadata[]> {
       ]);
       const parsed = parseSkillMarkdown(raw, dirName);
       if (parsed) {
+        const requirements = parseSkillRequirements(raw);
+        const eligibility = await evaluateSkillEligibility(requirements, { settings });
         skills.push({
           name: parsed.name,
           description: parsed.description,
           dirName,
           filePath: `skills/${dirName}/SKILL.md`,
-          updatedAt: stat.mtime.toISOString()
+          updatedAt: stat.mtime.toISOString(),
+          eligible: eligibility.eligible,
+          ...(eligibility.missing.length > 0 ? { missingRequirements: eligibility.missing } : {}),
+          ...(requirements.env.length > 0 ||
+          requirements.bins.length > 0 ||
+          requirements.anyBins.length > 0 ||
+          requirements.config.length > 0 ||
+          requirements.os.length > 0 ||
+          requirements.envVars.length > 0
+            ? { requirements }
+            : {})
         });
       }
     } catch {
@@ -121,7 +143,10 @@ export async function listSkills(): Promise<SkillMetadata[]> {
   return [...skills, ...(await listPluginSkills())];
 }
 
-export async function loadSkillByName(name: string): Promise<ParsedSkill | null> {
+export async function loadSkillByName(
+  name: string,
+  options: { allowIneligible?: boolean } = {}
+): Promise<ParsedSkill | null> {
   const trimmed = name.trim();
   if (!trimmed || /[/\\]|\.\./.test(trimmed) || trimmed.includes('\0')) {
     return null;
@@ -138,6 +163,7 @@ export async function loadSkillByName(name: string): Promise<ParsedSkill | null>
     (s) => s.name.toLowerCase() === needle || s.dirName.toLowerCase() === needle
   );
   if (!match) return null;
+  if (match.eligible === false && !options.allowIneligible) return null;
 
   const containedPath = await resolveContainedSkillPath(match.dirName);
   if (!containedPath) return null;
@@ -155,8 +181,9 @@ export async function loadSkillByName(name: string): Promise<ParsedSkill | null>
 }
 
 export function formatSkillCatalog(skills: SkillMetadata[]): string {
-  if (skills.length === 0) return '';
-  const lines = skills.map((s) => {
+  const ready = skills.filter((skill) => skill.eligible !== false);
+  if (ready.length === 0) return '';
+  const lines = ready.map((s) => {
     const desc =
       s.description.length > MAX_SKILL_DESCRIPTION_CHARS
         ? `${s.description.slice(0, MAX_SKILL_DESCRIPTION_CHARS - 3).trimEnd()}...`

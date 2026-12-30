@@ -1038,7 +1038,7 @@ app.get('/api/skills', async (_req, res) => {
 
 app.get('/api/skills/:name', async (req, res) => {
   try {
-    const skill = await loadSkillByName(req.params.name);
+    const skill = await loadSkillByName(req.params.name, { allowIneligible: true });
     if (!skill) {
       res.status(404).json({ error: 'Skill not found.' });
       return;
@@ -1052,7 +1052,10 @@ app.get('/api/skills/:name', async (req, res) => {
         filePath: skill.filePath ?? `skills/${req.params.name}/SKILL.md`,
         ...(skill.source ? { source: skill.source } : {}),
         ...(skill.pluginName ? { pluginName: skill.pluginName } : {}),
-        ...(skill.readOnly ? { readOnly: true } : {})
+        ...(skill.readOnly ? { readOnly: true } : {}),
+        ...(skill.eligible !== undefined ? { eligible: skill.eligible } : {}),
+        ...(skill.missingRequirements ? { missingRequirements: skill.missingRequirements } : {}),
+        ...(skill.requirements ? { requirements: skill.requirements } : {})
       }
     });
   } catch (err) {

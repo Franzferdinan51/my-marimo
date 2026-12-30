@@ -1,11 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AUTOMATIONS_PATH, DATA_DIR } from './config.js';
+import { nextCronRun, parseCronExpression, normalizeCronExpression } from './cron.js';
 
 export type AutomationSchedule =
   | { kind: 'interval'; minutes: number }
   | { kind: 'daily'; time: string }
-  | { kind: 'once'; at: string };
+  | { kind: 'once'; at: string }
+  | { kind: 'cron'; expression: string };
 
 export interface Automation {
   id: string;
@@ -84,7 +86,23 @@ export function validateSchedule(raw: unknown, now: Date = new Date()): Automati
     }
     return { kind: 'once', at: atDate.toISOString() };
   }
-  throw new Error('Schedule kind must be interval, daily, or once.');
+  if (kind === 'cron') {
+    const expressionRaw = typeof obj.expression === 'string' ? obj.expression.trim() : '';
+    if (!expressionRaw) {
+      throw new Error('Cron schedule needs an expression (minute hour day-of-month month day-of-week).');
+    }
+    let parsed: ReturnType<typeof parseCronExpression>;
+    try {
+      parsed = parseCronExpression(expressionRaw);
+    } catch (err) {
+      throw new Error(err instanceof Error ? err.message : String(err));
+    }
+    const expression = normalizeCronExpression(parsed.expression);
+    // Ensure the expression can actually fire within the next year.
+    nextCronRun(expression, now);
+    return { kind: 'cron', expression };
+  }
+  throw new Error('Schedule kind must be interval, daily, once, or cron.');
 }
 
 export function computeNextRun(schedule: AutomationSchedule, from: Date = new Date()): string {
@@ -93,6 +111,9 @@ export function computeNextRun(schedule: AutomationSchedule, from: Date = new Da
   }
   if (schedule.kind === 'once') {
     return new Date(schedule.at).toISOString();
+  }
+  if (schedule.kind === 'cron') {
+    return nextCronRun(schedule.expression, from).toISOString();
   }
   const [hourRaw, minuteRaw] = schedule.time.split(':');
   const hour = Number(hourRaw);
@@ -126,6 +147,17 @@ function sanitizeSchedule(raw: unknown): AutomationSchedule | null {
       const date = new Date(obj.at);
       if (Number.isNaN(date.getTime())) return null;
       return { kind: 'once', at: date.toISOString() };
+    }
+    if (obj.kind === 'cron') {
+      if (typeof obj.expression !== 'string') return null;
+      try {
+        const parsed = parseCronExpression(obj.expression);
+        const expression = normalizeCronExpression(parsed.expression);
+        nextCronRun(expression, new Date());
+        return { kind: 'cron', expression };
+      } catch {
+        return null;
+      }
     }
     return null;
   } catch {
@@ -460,5 +492,9 @@ export function scheduleFromToolArgs(
   if (kind === 'once') {
     return validateSchedule({ kind, at: args.at }, now);
   }
-  throw new Error('kind must be interval, daily, or once.');
+  if (kind === 'cron') {
+    const expression = typeof args.expression === 'string' ? args.expression : args.cron;
+    return validateSchedule({ kind, expression }, now);
+  }
+  throw new Error('kind must be interval, daily, once, or cron.');
 }

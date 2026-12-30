@@ -516,7 +516,9 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
           lines.push(`chat/${c.chatId} (${c.title}, ${c.role}): ${c.snippet}`);
         }
         for (const skill of skillMatches) {
-          lines.push(`skill/${skill.name}: ${skill.description}`);
+          lines.push(
+            `skill/${skill.name}: ${skill.description}${skill.eligible === false ? ` [unavailable: ${(skill.missingRequirements ?? []).join(', ')}]` : ''}`
+          );
         }
         for (const run of runMatches) {
           lines.push(`agent-run/${run.id} (${run.title}, ${run.status}): ${run.snippet}`);
@@ -546,10 +548,20 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
         const skill = await loadSkillByName(name);
         if (!skill) {
           const available = await listSkills();
-          if (available.length === 0) {
-            return `Skill "${name}" not found. No skills are installed in data/skills/.`;
+          const needle = name.toLowerCase();
+          const blocked = available.find(
+            (item) =>
+              item.eligible === false &&
+              (item.name.toLowerCase() === needle || item.dirName.toLowerCase() === needle)
+          );
+          if (blocked) {
+            return `Skill "${name}" is installed but unavailable on this machine. Missing: ${(blocked.missingRequirements ?? []).join(', ') || 'requirements not met'}.`;
           }
-          return `Skill "${name}" not found. Available skills: ${available.map((s) => s.name).join(', ')}.`;
+          const ready = available.filter((item) => item.eligible !== false);
+          if (ready.length === 0) {
+            return `Skill "${name}" not found. No eligible skills are installed in data/skills/.`;
+          }
+          return `Skill "${name}" not found. Available skills: ${ready.map((s) => s.name).join(', ')}.`;
         }
         return `# Skill: ${skill.name}\n\n${skill.body}`;
       }

@@ -65,6 +65,8 @@ sections and voice; leave untouched prose alone.
 - `server/src/web-fetch.ts`: DuckDuckGo Lite web search, HTML-to-text extraction, and SSRF guards blocking loopback/private/link-local addresses.
 - `server/src/skills.ts`: `data/skills/*/SKILL.md` frontmatter scanner, loader, authoring/archiving helpers, prompt catalog, and read-only plugin skill routing (`plugin:skill`).
 - `server/src/skill-format.ts`: shared SKILL.md frontmatter parser and length caps.
+- `server/src/skill-requirements.ts`: OpenClaw-style `metadata.openclaw.requires` parser and machine eligibility checker (env, PATH binaries, config keys, OS) using a minimal YAML/JSON frontmatter parser.
+- `server/src/cron.ts`: five-field cron parser/validator and next-run solver with list/range/step support and standard day-field semantics.
 - `server/src/plugins.ts`: portable plugin store (install from Hermes catalog or local folder, enable/disable, archive-remove), plugin skills, effective MCP config merge, and cached Hermes catalog search.
 - `server/src/clawhub.ts`: ClawHub skill search/install with zip/GitHub-handoff validation, size/symlink checks, and local skill archival.
 - `server/src/archive-extract.ts`: bounded downloads and zip/tar extraction for plugin and skill packages.
@@ -76,7 +78,7 @@ sections and voice; leave untouched prose alone.
 - `server/src/memory.ts`: Markdown memory files (`SOUL.md`, `MEMORY.md`, `VOICE.md`, `REMINDERS.md`), daily notes, ranked search, `buildSystemPrompt`, `buildOmniSystemPrompt`, and `getAssistantStats` (with `getCompanionStats` alias).
 - `server/src/config.ts`: Omni-first settings and MCP config types, defaults, sanitizers, and `toPublicSettings` key masking.
 - `web/src/App.tsx`: Thin SPA shell wiring `LiveStage`, `PairingScreen`, `MemoryDrawer`, `AgentDrawer`, `SettingsModal`, `OnboardingModal`, due-reminder polling, and Light/Dark Moss themes.
-- `web/src/components/AgentDrawer.tsx`: Agent workspace drawer with Runs (goal form, step timeline, Allow once/Session/Always/Deny approvals, cancel/delete), Skills authoring/archive with read-only plugin skills, Automations (create, run now, pause/resume, delete), and Plugins (installed plugins, Hermes catalog, ClawHub search/install, always-allowed tools).
+- `web/src/components/AgentDrawer.tsx`: Agent workspace drawer with Runs (goal form, step timeline, Allow once/Session/Always/Deny approvals, cancel/delete), Skills authoring/archive with read-only plugin skills and unavailable-requirement warnings, Automations (interval/daily/cron/once, run now, pause/resume, delete), and Plugins (installed plugins, Hermes catalog, ClawHub search/install, always-allowed tools).
 - `web/src/components/LiveStage.tsx`: Original adaptive pond stage with living `MarimoOrb`, camera/screen pip, fading live captions, floating bottom dock, slide-over Sessions drawer, inline composer/transcript sheet, tool confirmation card, and Help modal.
 - `web/src/components/MarimoOrb.tsx`: Audio-reactive glass terrarium moss-ball presence (`marimo-logo.png` floating in dual-layer canvas water with swooshing slosh physics, synthesizer surface waves, rising oxygen bubbles, and reduced-motion static fallback).
 - `web/src/components/PairingScreen.tsx`: Mobile-friendly 6-digit PIN pairing gate for LAN HTTPS clients.

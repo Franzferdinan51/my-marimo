@@ -49,10 +49,19 @@ export function getExtraBuiltinTools(
         properties: {
           name: { type: 'string', description: 'Short automation name.' },
           prompt: { type: 'string', description: 'Goal the agent should complete each time.' },
-          kind: { type: 'string', enum: ['interval', 'daily', 'once'], description: 'Schedule type.' },
+          kind: {
+            type: 'string',
+            enum: ['interval', 'daily', 'once', 'cron'],
+            description: 'Schedule type.'
+          },
           minutes: { type: 'integer', description: 'Interval minutes (kind=interval).' },
           time: { type: 'string', description: 'Local HH:MM daily time (kind=daily).' },
-          at: { type: 'string', description: 'ISO date-time for a one-time run (kind=once).' }
+          at: { type: 'string', description: 'ISO date-time for a one-time run (kind=once).' },
+          expression: {
+            type: 'string',
+            description:
+              'Five-field cron expression in server local time (kind=cron): minute hour day-of-month month day-of-week.'
+          }
         },
         required: ['name', 'prompt', 'kind'],
         additionalProperties: false
@@ -94,7 +103,9 @@ export function getExtraBuiltinTools(
                 ? `every ${item.schedule.minutes}m`
                 : item.schedule.kind === 'daily'
                   ? `daily at ${item.schedule.time}`
-                  : `once at ${item.schedule.at}`;
+                  : item.schedule.kind === 'cron'
+                    ? `cron "${item.schedule.expression}"`
+                    : `once at ${item.schedule.at}`;
             return `- ${item.id} | ${item.name} | ${schedule} | ${item.enabled ? 'enabled' : 'paused'} | next ${item.nextRunAt}${item.lastStatus ? ` | last ${item.lastStatus}` : ''}`;
           })
           .join('\n');

@@ -87,6 +87,7 @@ function describeSchedule(schedule: AutomationSchedule): string {
     return `Every ${m} minute${m === 1 ? '' : 's'}`;
   }
   if (schedule.kind === 'daily') return `Daily at ${schedule.time}`;
+  if (schedule.kind === 'cron') return `Cron ${schedule.expression}`;
   return `Once at ${formatTime(schedule.at)}`;
 }
 
@@ -121,6 +122,10 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
   const [skillDescription, setSkillDescription] = useState('');
   const [skillBody, setSkillBody] = useState('');
   const [skillReadOnly, setSkillReadOnly] = useState(false);
+  const [skillEligibility, setSkillEligibility] = useState<{
+    eligible: boolean;
+    missing: string[];
+  } | null>(null);
   const [skillBusy, setSkillBusy] = useState(false);
 
   // Plugins & Marketplace
@@ -150,6 +155,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
   const [autoKind, setAutoKind] = useState<ScheduleKind>('interval');
   const [autoMinutes, setAutoMinutes] = useState('60');
   const [autoTime, setAutoTime] = useState('09:00');
+  const [autoCron, setAutoCron] = useState('0 9 * * *');
   const [autoOnce, setAutoOnce] = useState('');
   const [autoBusy, setAutoBusy] = useState(false);
   const [busyAutomationId, setBusyAutomationId] = useState<string | null>(null);
@@ -312,6 +318,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
     clearFeedback();
     setSkillEditing(null);
     setSkillReadOnly(false);
+    setSkillEligibility(null);
     setSkillName('');
     setSkillDescription('');
     setSkillBody('');
@@ -324,6 +331,11 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
       const { skill: detail } = await getSkill(skill.dirName);
       setSkillEditing(skill.dirName);
       setSkillReadOnly(Boolean(skill.readOnly || detail.readOnly));
+      setSkillEligibility(
+        detail.eligible === false
+          ? { eligible: false, missing: detail.missingRequirements ?? [] }
+          : { eligible: detail.eligible ?? true, missing: [] }
+      );
       setSkillName(skill.readOnly ? detail.name : skill.dirName);
       setSkillDescription(detail.description);
       setSkillBody(detail.body);
@@ -395,6 +407,14 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
         return null;
       }
       return { kind: 'daily', time: autoTime };
+    }
+    if (autoKind === 'cron') {
+      const expression = autoCron.trim().replace(/\s+/g, ' ');
+      if (expression.split(' ').length !== 5) {
+        setError('Cron expression needs 5 fields: minute hour day-of-month month day-of-week.');
+        return null;
+      }
+      return { kind: 'cron', expression };
     }
     const date = new Date(autoOnce);
     if (!autoOnce || Number.isNaN(date.getTime())) {
@@ -860,6 +880,9 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                       <strong>
                         {skill.name}
                         {skill.readOnly && <span className="plugin-badge">plugin</span>}
+                        {skill.eligible === false && (
+                          <span className="plugin-badge unavailable">unavailable</span>
+                        )}
                       </strong>
                       <span>{skill.description}</span>
                     </button>
@@ -924,10 +947,18 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                       </button>
                     )}
                   </div>
+                  {skillEligibility && !skillEligibility.eligible && (
+                    <div className="inline-error" role="alert">
+                      Skill is unavailable on this machine — missing:{' '}
+                      {skillEligibility.missing.join(', ') || 'requirements not met'}. It is hidden
+                      from the agent prompt and <code>load_skill</code> refuses it until its{' '}
+                      <code>metadata.openclaw.requires</code> are satisfied.
+                    </div>
+                  )}
                   <p className="agent-hint">
                     {skillReadOnly
                       ? 'This skill comes from an installed plugin and is read-only. Disable or remove the plugin in the Plugins tab to unload it.'
-                      : 'Skills are plain Markdown under data/skills/. The agent sees only the name and description until it calls load_skill.'}
+                      : 'Skills are plain Markdown under data/skills/. The agent sees only the name and description until it calls load_skill. Add metadata.openclaw.requires (env, bins, anyBins, config, os) to gate a skill to machines that can run it.'}
                   </p>
                 </section>
               </div>
@@ -964,6 +995,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                     >
                       <option value="interval">Every N minutes</option>
                       <option value="daily">Daily at a time</option>
+                      <option value="cron">Cron expression</option>
                       <option value="once">Once at a date/time</option>
                     </select>
                   </div>
@@ -999,6 +1031,26 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                       onChange={(event) => setAutoTime(event.target.value)}
                       disabled={autoBusy}
                     />
+                  </div>
+                )}
+                {autoKind === 'cron' && (
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="auto-cron-input">
+                      Cron expression
+                    </label>
+                    <input
+                      id="auto-cron-input"
+                      className="text-input"
+                      value={autoCron}
+                      onChange={(event) => setAutoCron(event.target.value)}
+                      placeholder="0 9 * * 1-5"
+                      disabled={autoBusy}
+                    />
+                    <p className="agent-hint">
+                      Five fields in server local time: minute (0-59), hour (0-23), day of month
+                      (1-31), month (1-12), day of week (0-7, Sunday is 0 or 7). Supports * lists
+                      (1,15), ranges (1-5), and steps (*/15).
+                    </p>
                   </div>
                 )}
                 {autoKind === 'once' && (

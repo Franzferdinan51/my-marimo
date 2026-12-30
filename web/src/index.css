@@ -2375,6 +2375,12 @@ button.agent-run-toggle:hover .agent-run-title {
   min-width: 0;
 }
 
+.plugin-badge.unavailable {
+  color: var(--danger);
+  border-color: var(--danger);
+  margin-left: 6px;
+}
+
 .plugin-approved-row {
   flex-direction: row;
   align-items: center;
