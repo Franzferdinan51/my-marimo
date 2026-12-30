@@ -14,6 +14,7 @@ A calm, local-first **omni assistant** built for **OpenBMB `MiniCPM-o 5.5`** —
 - **Opt-in phone / LAN access:** Self-signed HTTPS listener with single-use 6-digit PIN pairing and revocable device tokens. Loopback (`127.0.0.1:3456`) remains the default.
 - **Voice & language controls:** Reply language selector (`English` default, `Chinese`, or `Auto-match`), TTS toggle, output volume slider, and optional custom `.wav` reference voice upload in **Settings → Audio & Video**.
 - **Gated live tool calling + MCP:** Function calling (`fc_mode`) stays off by default for smooth real-time speech on consumer GPUs, and can be toggled on for high-VRAM setups or API backends (with `Allow` / `Always allow` / `Deny` confirmation cards).
+- **Plugin backends:** The model connection is a plugin. The built-in plugin serves MiniCPM-o 5.5; other backends, extra tools, and avatar faces plug into the same seams (see **Plugins** below and `PLUGINS.md`).
 
 ## Requirements
 
@@ -100,6 +101,17 @@ All tools and skills are gated behind **`omniFcEnabled`** (off by default under 
 
 ---
 
+## Plugins
+
+Marimo's model connection is a **backend plugin**. The built-in plugin serves MiniCPM-o 5.5 in all three connection modes (managed, external engine, external gateway). Every plugin declares its capabilities — duplex audio, video, tool calling, model voice — and the UI enables only what the active backend supports: a text-only backend gets no camera button. Plugins can also contribute extra tools (merged beside the built-ins and MCP under the same confirmation gating) or a different avatar face. The full design and interface live in [`PLUGINS.md`](PLUGINS.md).
+
+- **Switching:** **Settings → Runtime → Backend Plugin** (also offered during onboarding). The choice persists in `data/plugins.json`; per-plugin settings live under `plugins.<id>` in `data/settings.json`.
+- **Installing one:** drop the plugin folder into `data/plugins/<id>/` with a `plugin.json` manifest and restart. A broken plugin is logged and skipped, never fatal.
+- **Example:** `plugins/examples/echo-backend/` is a complete text-only backend with a tiny echo server — copy it to write your own.
+- **API:** `GET /api/plugins` lists plugins and capabilities; `POST /api/plugins/active-backend` switches the active backend (loopback only, like the other admin routes).
+
+---
+
 ## Configuration
 
 | Variable or file | Default | Meaning |
@@ -112,6 +124,8 @@ All tools and skills are gated behind **`omniFcEnabled`** (off by default under 
 | `VITE_API_URL` | `window.location.origin` | Optional API base override during Vite dev. |
 | `data/settings.json` | generated defaults | Runtime mode (`managed` / `external-engine` / `external-gateway`), URLs, API key (masked in responses), model dir, `omniFcEnabled`, `omniVisionEnabled`, `omniUseTts`, `omniOutputVolume`, `omniConnectSound`, `omniVoiceFile`, `omniLanguage` (`en` / `zh` / `auto`, default `en`), `omniMoeCpuLayers`, `omniContextSize`, `managedEnginePort`, theme (`light` / `dark-moss`), reflection & reminder settings, LAN HTTPS toggle/port. |
 | `data/mcp.json` | `{"servers":[]}` | MCP servers, enabled tools, and confirmation overrides. |
+| `data/plugins.json` | `{"activeBackend":"minicpm-o-5_5","disabled":[]}` | Plugin state: which backend plugin is active and which plugins are disabled. |
+| `data/plugins/<id>/` | — | Installed external plugins, one folder per plugin with a `plugin.json` manifest. |
 
 ## Data and state
 
@@ -133,6 +147,7 @@ Everything Marimo knows lives in `data/` (gitignored except `data/mcp.example.js
 - `omni-output/`: runtime output directory passed to `/v1/stream/omni_init`.
 - `voices/*.wav`: optional user-uploaded reference voice clips for custom voice cloning (used in `external-engine` / `managed` modes; external Python gateways strip voice references).
 - `skills/*/SKILL.md`: optional on-demand skills (`skills.example/` holds templates).
+- `plugins.json` + `plugins/<id>/`: plugin state and installed external plugins (see **Plugins**).
 
 ---
 

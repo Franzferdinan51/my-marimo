@@ -52,7 +52,7 @@ sections and voice; leave untouched prose alone.
 ## Layout
 
 - `server/src/index.ts`: Express 5 app, REST routes, static SPA serving (`web/dist`), HTTP loopback + optional LAN HTTPS server startup, `/ws/omni` upgrade routing, and LAN auth/admin guards.
-- `server/src/omni-bridge.ts`: Native MIT Node/TS WebSocket bridge replacing Python `gateway.py` + `worker.py`; single-session lock with takeover, `SOUL`/`MEMORY`/`VOICE`/due-reminders injection, `fc_duplex` legacy-key stripping, gated tool confirmation relay, transcript persistence, and `turn_based` text runner.
+- `server/src/omni-bridge.ts`: Native MIT Node/TS WebSocket bridge replacing Python `gateway.py` + `worker.py`; single-session lock with takeover, `SOUL`/`MEMORY`/`VOICE`/due-reminders injection, `fc_duplex` legacy-key stripping, gated tool confirmation relay, transcript persistence, and `turn_based` text runner. Backend dialects live behind the plugin registry (`server/src/plugins/`); the bridge owns sessions, prompts, and tool gating, and delegates URL/init/event translation to the active backend plugin.
 - `server/src/runtime.ts`: Managed `llama-omni-server` lifecycle, 10-file `openbmb/MiniCPM-o-5_5-gguf` manifest, sequential atomic resumable `.part` downloads, hardware probe & `-ncmoe` auto-tuning, binary discovery, and automatic `/v1/stream/omni_init` handshake.
 - `server/src/lan.ts`: Self-signed TLS certificate generation (`openssl`) into `data/certs/`, 6-digit single-use pairing PIN, SHA-256-hashed device token storage in `data/lan-devices.json`, and cookie/bearer verification.
 - `server/src/origin.ts`: CORS origin allowlist for loopback and explicitly configured LAN HTTPS origins.
@@ -64,8 +64,12 @@ sections and voice; leave untouched prose alone.
 - `server/src/skills.ts`: `data/skills/*/SKILL.md` frontmatter scanner and on-demand loader.
 - `server/src/reminders.ts`: `@YYYY-MM-DD HH:MM` due reminder checks, state deduplication, snooze, and grounded greeting.
 - `server/src/mcp.ts`: MCP client manager for stdio and Streamable HTTP.
+- `server/src/plugins/types.ts` + `registry.ts`: Backend plugin interface (`OmniBackendPlugin`, `BackendCapabilities`), the plugin registry (built-in registration, enable/active state, per-plugin settings contexts), `plugin.json` manifest validation (`marimoApi 1`), and external plugin loading from `data/plugins/<id>/` (a bad plugin logs and is skipped, never fatal).
+- `server/src/plugins/builtin/minicpm.ts`: The built-in MiniCPM-o 5.5 backend plugin: the llama.cpp-omni dialect (URL resolution, `buildNormalizedSessionInit`, `wrapFcUpstreamEvent`, gateway auth, status probe) plus a settings overlay where `settings.plugins.minicpm-o-5_5` wins over the legacy flat fields.
+- `server/src/plugins/index.ts`: Shared registry singleton, boot-time plugin state + external loading (`initPluginRegistry`), and plugin tool collection for `getActiveTools`.
+- `plugins/examples/echo-backend/`: Tracked reference backend plugin (manifest, module, echo server, README) with a bridge smoke test in `server/src/plugins.test.ts`.
 - `server/src/memory.ts`: Markdown memory files (`SOUL.md`, `MEMORY.md`, `VOICE.md`, `REMINDERS.md`), daily notes, ranked search, `buildSystemPrompt`, `buildOmniSystemPrompt`, and `getAssistantStats` (with `getCompanionStats` alias).
-- `server/src/config.ts`: Omni-first settings and MCP config types, defaults, sanitizers, and `toPublicSettings` key masking.
+- `server/src/config.ts`: Omni-first settings and MCP config types, defaults, sanitizers, and `toPublicSettings` key masking; also `data/plugins.json` plugin state (active backend + disabled list) and the `settings.plugins` / `settings.avatarPluginId` fields.
 - `web/src/App.tsx`: Thin SPA shell wiring `LiveStage`, `PairingScreen`, `MemoryDrawer`, `SettingsModal`, `OnboardingModal`, due-reminder polling, and Light/Dark Moss themes.
 - `web/src/components/LiveStage.tsx`: Original adaptive pond stage with living `MarimoOrb`, camera/screen pip, fading live captions, floating bottom dock, slide-over Sessions drawer, inline composer/transcript sheet, tool confirmation card, and Help modal.
 - `web/src/components/MarimoOrb.tsx`: Audio-reactive glass terrarium moss-ball presence (`marimo-logo.png` floating in dual-layer canvas water with swooshing slosh physics, synthesizer surface waves, rising oxygen bubbles, and reduced-motion static fallback).
@@ -80,6 +84,7 @@ sections and voice; leave untouched prose alone.
 - `web/src/lib/omniClient.ts`: Typed WebSocket client for `/ws/omni`.
 - `web/src/lib/qrCode.ts`: Zero-dependency QR code SVG encoder (Versions 1-4, Byte mode, ECC L) for local LAN pairing URLs.
 - `web/src/lib/api.ts`: Typed REST client.
+- `web/src/lib/avatar.ts`: Avatar renderer registry (the orb is the built-in renderer); `settings.avatarPluginId` selects the face `LiveStage` renders.
 - `web/src/lib/alerts.ts`: Browser notification and Web Audio chime helpers.
 - `web/src/index.css`: Original Light Moss & Dark Moss adaptive pond stylesheet with `100dvh` safe-area mobile support and `prefers-reduced-motion`.
 - `scripts/setup-llama-omni.mjs`: Cross-platform `npm run fetch:omni` builder/detector for `tc-mb/llama.cpp-omni`.
