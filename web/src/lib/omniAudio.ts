@@ -155,6 +155,11 @@ export class OmniAudioCapture {
     }
   }
 
+  /** Label of the active input device, when the browser exposes one. */
+  getTrackLabel(): string {
+    return this.stream?.getAudioTracks()[0]?.label ?? '';
+  }
+
   private emitUnit(oneSecond: Float32Array, sourceRate: number): void {
     const samples = this.muted ? new Float32Array(oneSecond.length) : oneSecond;
     const resampled = resampleLinear(samples, sourceRate, TARGET_SAMPLE_RATE);

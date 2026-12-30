@@ -1554,6 +1554,120 @@ dialog::backdrop {
   font-size: 0.9rem;
 }
 
+.permission-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.permission-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.permission-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.permission-row strong {
+  font-size: 0.9rem;
+}
+
+.permission-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.perm-badge {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  background: var(--surface);
+}
+
+.perm-badge.granted {
+  color: #1f7a44;
+  border-color: currentColor;
+}
+
+.perm-badge.denied,
+.perm-badge.error {
+  color: #b3261e;
+  border-color: currentColor;
+}
+
+.perm-badge.prompt {
+  color: #a15c00;
+  border-color: currentColor;
+}
+
+.perm-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+}
+
+.perm-result p {
+  margin: 0;
+}
+
+.perm-result.ok {
+  border-color: #2e9e5b;
+}
+
+.perm-result.error {
+  border-color: #c8473f;
+  color: #b3261e;
+}
+
+.mic-level {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.mic-level > div {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 80ms linear;
+}
+
+.permission-help {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink-muted);
+  font-size: 0.85rem;
+}
+
+.permission-help code {
+  overflow-wrap: anywhere;
+}
+
 .status-box {
   display: flex;
   align-items: center;

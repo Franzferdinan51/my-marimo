@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -39,6 +39,7 @@ import {
   type RuntimeMode
 } from '../lib/api';
 import { playConnectChime, previewReminderSound, unlockAudio } from '../lib/alerts';
+import { OmniAudioCapture } from '../lib/omniAudio';
 
 interface SettingsModalProps {
   open: boolean;
@@ -50,7 +51,9 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type TabId = 'runtime' | 'live' | 'lan' | 'workspace' | 'memory' | 'mcp' | 'appearance';
+type TabId = 'runtime' | 'live' | 'permissions' | 'lan' | 'workspace' | 'memory' | 'mcp' | 'appearance';
+type BrowserPermissionName = 'microphone' | 'camera' | 'notifications';
+type BrowserPermissionState = 'granted' | 'denied' | 'prompt' | 'unsupported' | 'unknown';
 
 function fmtBytes(n: number): string {
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
@@ -76,11 +79,194 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [mcpStatuses, setMcpStatuses] = useState<McpServerStatus[]>([]);
   const [voices, setVoices] = useState<string[]>([]);
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
+  const [permissions, setPermissions] = useState<Record<BrowserPermissionName, BrowserPermissionState>>({
+    microphone: 'unknown',
+    camera: 'unknown',
+    notifications: 'unknown'
+  });
+  const [micTest, setMicTest] = useState<{
+    state: 'idle' | 'testing' | 'ok' | 'error';
+    message: string;
+    level: number;
+  }>({ state: 'idle', message: '', level: 0 });
+  const [cameraTest, setCameraTest] = useState<{
+    state: 'idle' | 'testing' | 'ok' | 'error';
+    message: string;
+  }>({ state: 'idle', message: '' });
+  const [copiedPermissionPath, setCopiedPermissionPath] = useState(false);
+  const micTestRef = useRef<OmniAudioCapture | null>(null);
+  const micTestTimerRef = useRef<number | null>(null);
   const [busyMsg, setBusyMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [pinSecondsLeft, setPinSecondsLeft] = useState<number | null>(null);
   const [appInfo, setAppInfo] = useState<{ version?: string; bundle?: string } | null>(null);
+
+  const refreshMicDevices = () => {
+    const md = navigator.mediaDevices;
+    if (!md?.enumerateDevices) {
+      setMicDevices([]);
+      return;
+    }
+    void md
+      .enumerateDevices()
+      .then((devices) => setMicDevices(devices.filter((d) => d.kind === 'audioinput')))
+      .catch(() => setMicDevices([]));
+  };
+
+  const refreshPermissions = async () => {
+    const next: Record<BrowserPermissionName, BrowserPermissionState> = {
+      microphone: 'unknown',
+      camera: 'unknown',
+      notifications: 'unknown'
+    };
+    for (const name of ['microphone', 'camera', 'notifications'] as BrowserPermissionName[]) {
+      try {
+        if (!navigator.permissions?.query) throw new Error('unsupported');
+        const status = await navigator.permissions.query({ name: name as PermissionName });
+        next[name] = status.state as BrowserPermissionState;
+        status.onchange = () => {
+          void refreshPermissions();
+        };
+      } catch {
+        if (name === 'notifications' && typeof Notification !== 'undefined') {
+          const state = Notification.permission;
+          next[name] = state === 'default' ? 'prompt' : state === 'granted' ? 'granted' : 'denied';
+        } else {
+          next[name] = 'unsupported';
+        }
+      }
+    }
+    setPermissions(next);
+  };
+
+  const clearMicTestTimer = () => {
+    if (micTestTimerRef.current !== null) {
+      window.clearTimeout(micTestTimerRef.current);
+      micTestTimerRef.current = null;
+    }
+  };
+
+  const handleTestMicrophone = async () => {
+    clearMicTestTimer();
+    micTestRef.current?.stop();
+    micTestRef.current = null;
+    setMicTest({ state: 'testing', message: 'Requesting microphone…', level: 0 });
+    const capture = new OmniAudioCapture({
+      onUnit: () => {},
+      onLevel: (rms) => {
+        if (micTestRef.current === capture) {
+          setMicTest((prev) => (prev.state === 'testing' ? { ...prev, level: rms } : prev));
+        }
+      }
+    });
+    micTestRef.current = capture;
+    try {
+      await capture.start(settings.omniInputDeviceId || '');
+      const label = capture.getTrackLabel();
+      setMicTest({
+        state: 'testing',
+        message: label
+          ? `Listening — ${label}. Say something to watch the level move.`
+          : 'Listening. Say something to watch the level move.',
+        level: 0
+      });
+      refreshMicDevices();
+      void refreshPermissions();
+      micTestTimerRef.current = window.setTimeout(() => {
+        micTestTimerRef.current = null;
+        capture.stop();
+        if (micTestRef.current === capture) micTestRef.current = null;
+        setMicTest({
+          state: 'ok',
+          message: label ? `Microphone works: ${label}` : 'Microphone works.',
+          level: 0
+        });
+        void refreshPermissions();
+      }, 4000);
+    } catch (err) {
+      capture.stop();
+      if (micTestRef.current === capture) micTestRef.current = null;
+      setMicTest({
+        state: 'error',
+        message: err instanceof Error ? err.message : 'Could not start the microphone.',
+        level: 0
+      });
+      void refreshPermissions();
+    }
+  };
+
+  const handleTestCamera = async () => {
+    setCameraTest({ state: 'testing', message: 'Requesting camera…' });
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      const label = stream.getVideoTracks()[0]?.label ?? '';
+      for (const track of stream.getTracks()) track.stop();
+      setCameraTest({
+        state: 'ok',
+        message: label ? `Camera works: ${label}` : 'Camera works.'
+      });
+      void refreshPermissions();
+    } catch (err) {
+      const name =
+        err && typeof err === 'object' && 'name' in err
+          ? String((err as { name?: unknown }).name ?? '')
+          : '';
+      const message =
+        name === 'NotAllowedError' || name === 'PermissionDeniedError'
+          ? "Camera permission was denied. Allow camera in Windows Settings and Chrome's site controls, then try again."
+          : name === 'NotFoundError' || name === 'DevicesNotFoundError'
+            ? 'No camera was found. Plug one in and try again.'
+            : name === 'NotReadableError' || name === 'TrackStartError'
+              ? 'The camera is busy or could not start. Close other apps using it and try again.'
+              : err instanceof Error
+                ? err.message
+                : 'Could not start the camera.';
+      setCameraTest({ state: 'error', message });
+      void refreshPermissions();
+    }
+  };
+
+  const handleRequestNotifications = async () => {
+    if (typeof Notification === 'undefined') {
+      setPermissions((prev) => ({ ...prev, notifications: 'unsupported' }));
+      return;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setPermissions((prev) => ({
+        ...prev,
+        notifications: result === 'default' ? 'prompt' : result
+      }));
+    } catch {
+      void refreshPermissions();
+    }
+  };
+
+  const handleCopyPermissionPath = async () => {
+    try {
+      await navigator.clipboard.writeText('chrome://settings/content/microphone');
+      setCopiedPermissionPath(true);
+      window.setTimeout(() => setCopiedPermissionPath(false), 2000);
+    } catch {
+      setErrMsg('Could not copy the Chrome settings link; type it into a new Chrome tab instead.');
+    }
+  };
+
+  const permissionLabel = (state: BrowserPermissionState): string => {
+    switch (state) {
+      case 'granted':
+        return 'Allowed';
+      case 'denied':
+        return 'Blocked';
+      case 'prompt':
+        return 'Ask when used';
+      case 'unsupported':
+        return 'Not available here';
+      default:
+        return 'Checking…';
+    }
+  };
 
   useEffect(() => {
     setWorkspaceInput(settings.workspaceRoot ?? '');
@@ -110,26 +296,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    const md = navigator.mediaDevices;
-    if (!md?.enumerateDevices) {
-      setMicDevices([]);
+    refreshMicDevices();
+    navigator.mediaDevices?.addEventListener?.('devicechange', refreshMicDevices);
+    return () => navigator.mediaDevices?.removeEventListener?.('devicechange', refreshMicDevices);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) {
+      micTestRef.current?.stop();
+      micTestRef.current = null;
+      clearMicTestTimer();
+      setMicTest({ state: 'idle', message: '', level: 0 });
+      setCameraTest({ state: 'idle', message: '' });
       return;
     }
-    const load = () => {
-      void md
-        .enumerateDevices()
-        .then((devices) => setMicDevices(devices.filter((d) => d.kind === 'audioinput')))
-        .catch(() => setMicDevices([]));
+    return () => {
+      micTestRef.current?.stop();
+      micTestRef.current = null;
+      clearMicTestTimer();
     };
-    load();
-    md.addEventListener?.('devicechange', load);
-    return () => md.removeEventListener?.('devicechange', load);
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
     setErrMsg('');
     setBusyMsg('');
+    void refreshPermissions();
     void getAppInfo().then(setAppInfo).catch(() => {});
     void getMcpState()
       .then((res) => {
@@ -270,6 +462,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={() => setTab('live')}
             >
               Voice &amp; Camera
+            </button>
+            <button
+              type="button"
+              className={`tab-btn${tab === 'permissions' ? ' active' : ''}`}
+              aria-current={tab === 'permissions' ? 'page' : undefined}
+              onClick={() => setTab('permissions')}
+            >
+              Permissions
             </button>
             {!isLanClient && (
               <button
@@ -684,21 +884,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <label className="field-label" htmlFor="marimo-mic-device">
                     Microphone
                   </label>
-                  <select
-                    id="marimo-mic-device"
-                    value={settings.omniInputDeviceId || ''}
-                    onChange={(e) => void patch({ omniInputDeviceId: e.target.value })}
-                  >
-                    <option value="">System default microphone</option>
-                    {micDevices.map((device, index) => (
-                      <option key={device.deviceId || `mic-${index}`} value={device.deviceId}>
-                        {device.label || `Microphone ${index + 1}`}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="inline-row">
+                    <select
+                      id="marimo-mic-device"
+                      value={settings.omniInputDeviceId || ''}
+                      onChange={(e) => void patch({ omniInputDeviceId: e.target.value })}
+                    >
+                      <option value="">System default microphone</option>
+                      {micDevices.map((device, index) => (
+                        <option key={device.deviceId || `mic-${index}`} value={device.deviceId}>
+                          {device.label || `Microphone ${index + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        refreshMicDevices();
+                        void refreshPermissions();
+                      }}
+                    >
+                      <RefreshCw size={14} /> Refresh
+                    </button>
+                  </div>
                   <span className="muted-text">
                     Pick the headset or mic you want calls to use. Device names appear after you grant
-                    microphone permission once; reopening Settings refreshes the list.
+                    microphone permission once; use the Permissions tab to request access and test the mic.
                   </span>
                 </div>
 
@@ -748,6 +960,127 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => void patch({ omniFcEnabled: e.target.checked })}
                   />
                 </label>
+              </div>
+            )}
+
+            {tab === 'permissions' && (
+              <div className="settings-section">
+                <h3>Permissions &amp; Access</h3>
+                <p className="muted-text">
+                  Check what the browser allows, grant access, and test the microphone without starting
+                  a call. A successful test shows the live input level so you can confirm Marimo hears you.
+                </p>
+
+                <div className="permission-card">
+                  <div className="permission-row">
+                    <div>
+                      <strong>Microphone</strong>
+                      <span className="muted-text">Required for Talk and voice conversations.</span>
+                    </div>
+                    <span className={`perm-badge ${permissions.microphone}`}>
+                      {permissionLabel(permissions.microphone)}
+                    </span>
+                  </div>
+                  <div className="permission-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={micTest.state === 'testing'}
+                      onClick={() => void handleTestMicrophone()}
+                    >
+                      {micTest.state === 'testing' ? 'Testing microphone…' : 'Allow & test microphone'}
+                    </button>
+                    <span className="muted-text">
+                      Using:{' '}
+                      {micDevices.find((d) => d.deviceId === settings.omniInputDeviceId)?.label ||
+                        (settings.omniInputDeviceId
+                          ? 'saved microphone (not detected right now)'
+                          : 'System default microphone')}
+                    </span>
+                  </div>
+                  {micTest.state !== 'idle' && (
+                    <div className={`perm-result ${micTest.state}`} role={micTest.state === 'error' ? 'alert' : 'status'}>
+                      <p>{micTest.message}</p>
+                      {micTest.state === 'testing' && (
+                        <div className="mic-level" aria-label="Microphone input level">
+                          <div style={{ width: `${Math.min(100, Math.round(micTest.level * 100))}%` }} />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <span className="muted-text">
+                    Change the input device in <strong>Voice &amp; Camera → Microphone</strong>.
+                  </span>
+                </div>
+
+                <div className="permission-card">
+                  <div className="permission-row">
+                    <div>
+                      <strong>Camera</strong>
+                      <span className="muted-text">Used when a call or tool asks for video.</span>
+                    </div>
+                    <span className={`perm-badge ${permissions.camera}`}>
+                      {permissionLabel(permissions.camera)}
+                    </span>
+                  </div>
+                  <div className="permission-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={cameraTest.state === 'testing'}
+                      onClick={() => void handleTestCamera()}
+                    >
+                      {cameraTest.state === 'testing' ? 'Testing camera…' : 'Allow & test camera'}
+                    </button>
+                  </div>
+                  {cameraTest.state !== 'idle' && (
+                    <div
+                      className={`perm-result ${cameraTest.state}`}
+                      role={cameraTest.state === 'error' ? 'alert' : 'status'}
+                    >
+                      <p>{cameraTest.message}</p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="permission-card">
+                  <div className="permission-row">
+                    <div>
+                      <strong>Notifications</strong>
+                      <span className="muted-text">Reminders and alerts when the app is open.</span>
+                    </div>
+                    <span className={`perm-badge ${permissions.notifications}`}>
+                      {permissionLabel(permissions.notifications)}
+                    </span>
+                  </div>
+                  <div className="permission-actions">
+                    <button type="button" className="btn-secondary" onClick={() => void handleRequestNotifications()}>
+                      Allow notifications
+                    </button>
+                  </div>
+                </div>
+
+                <h4>If Windows or Chrome blocks access</h4>
+                <ol className="permission-help">
+                  <li>
+                    In Windows open <strong>Settings → Privacy &amp; security → Microphone</strong>, and turn
+                    on both <em>Let apps access your microphone</em> and <em>Let desktop apps access your
+                    microphone</em>. Do the same under <strong>Camera</strong>.
+                  </li>
+                  <li>
+                    In Chrome, open the My Marimo URL and click the icon left of the address bar → Site
+                    settings → Microphone/Camera → <strong>Allow</strong>. The installed app has no address
+                    bar: use the three-dot menu → Site settings, or open{' '}
+                    <code>http://127.0.0.1:3456</code> in Chrome, allow access there, then reopen the app.
+                  </li>
+                  <li>Come back here and press <strong>Allow &amp; test microphone</strong> again.</li>
+                </ol>
+                <div className="inline-row">
+                  <button type="button" className="btn-secondary" onClick={() => void handleCopyPermissionPath()}>
+                    <Copy size={14} /> {copiedPermissionPath ? 'Copied' : 'Copy Chrome mic settings link'}
+                  </button>
+                  <span className="muted-text">Open a new Chrome tab and paste it into the address bar.</span>
+                </div>
               </div>
             )}
 

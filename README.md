@@ -80,6 +80,14 @@ Mobile browsers block microphone and camera access on plain HTTP. To use My Mari
 
 ---
 
+## Microphone & Permissions (Windows / Chrome)
+
+Open **Settings → Permissions** to see each browser permission state (microphone, camera, notifications), request access, and run **Allow & test microphone** without starting a call. The test uses the same capture engine as Talk and shows a live input-level bar plus the exact device label or error. **Settings → Voice & Camera → Microphone** picks a specific input device (with a Refresh button) or the system default.
+
+If Windows or Chrome blocks access: enable **Settings → Privacy & security → Microphone/Camera → Let apps access…** and **Let desktop apps access…** in Windows; in Chrome use the site controls icon left of the address bar → Site settings → Allow (the installed app has no address bar, so open `http://127.0.0.1:3456` in Chrome once, or use its three-dot menu → Site settings). Then return to **Settings → Permissions** and retest.
+
+---
+
 ## Built-in Tools & Skills
 
 All tools and skills are gated behind **`omniFcEnabled`** (off by default under **Settings → Audio & Video** so live speech stays smooth on consumer GPUs) for live voice/video calls and typed chat. When enabled, Marimo exposes the built-in local tools below alongside any connected MCP servers; the **Agent** drawer always provides tools to agent runs. Tools that change user-visible state or reach the network (`create_skill`, `schedule_automation`, `web_search`, `web_fetch`, and workspace mutations) ask for confirmation; `web_search` and `web_fetch` run after approval. Seven extra **workspace (Space)** tools are added only when a workspace folder is configured under **Settings → Workspace**:
