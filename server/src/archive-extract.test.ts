@@ -31,6 +31,15 @@ function tarHeader(name: string, type: string, size: number, linkname = ''): Buf
   return header;
 }
 
+function paxRecord(key: string, value: string): Buffer {
+  const body = ` ${key}=${value}\n`;
+  let length = body.length + 1;
+  while (String(length).length + body.length !== length) {
+    length = String(length).length + body.length;
+  }
+  return Buffer.from(`${length}${body}`, 'utf8');
+}
+
 describe('archive extraction preflight', () => {
   it('extracts a normal tar.gz archive with a regular file', async () => {
     const content = Buffer.from('hello archive\n', 'utf8');
@@ -73,6 +82,50 @@ describe('archive extraction preflight', () => {
       () => extractArchive(archivePath, path.join(tmpRoot, 'travel-out')),
       /path traversal|not allowed/i
     );
+  });
+
+  it('rejects a zip whose central directory hides entries beyond the EOCD count', async () => {
+    const name = Buffer.from('evil-link', 'utf8');
+    const central = Buffer.alloc(46 + name.length, 0);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE((3 << 8) | 20, 4);
+    central.writeUInt32LE(1, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE((0o120777 << 16) >>> 0, 38);
+    name.copy(central, 46);
+    const eocd = Buffer.alloc(22, 0);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(0, 8); // lies: says zero entries
+    eocd.writeUInt16LE(0, 10);
+    eocd.writeUInt32LE(central.length, 12);
+    eocd.writeUInt32LE(0, 16);
+    const archivePath = path.join(tmpRoot, 'hidden-entry.zip');
+    await fs.writeFile(archivePath, Buffer.concat([central, eocd]));
+    const dest = path.join(tmpRoot, 'hidden-zip-out');
+    await assert.rejects(
+      () => extractArchive(archivePath, dest),
+      /malformed or mismatched zip central directory/i
+    );
+    await assert.rejects(() => fs.lstat(path.join(dest, 'evil-link')));
+  });
+
+  it('rejects a tar.gz whose PAX size record hides a later symlink header', async () => {
+    const paxData = paxRecord('size', '4096');
+    const paxHeader = tarHeader('PaxHeaders/evil', 'x', paxData.length);
+    const tar = Buffer.concat([
+      paxHeader,
+      paxData,
+      Buffer.alloc((512 - (paxData.length % 512)) % 512, 0),
+      // padding the PAX size claims is data; old preflight stopped at zero block
+      Buffer.alloc(4096, 0),
+      tarHeader('hidden-link', '2', 0, '/etc/passwd'),
+      Buffer.alloc(1024, 0)
+    ]);
+    const archivePath = path.join(tmpRoot, 'pax-size.tar.gz');
+    await fs.writeFile(archivePath, zlib.gzipSync(tar));
+    const dest = path.join(tmpRoot, 'pax-size-out');
+    await assert.rejects(() => extractArchive(archivePath, dest), /PAX size record/i);
+    await assert.rejects(() => fs.lstat(path.join(dest, 'hidden-link')));
   });
 
   it('rejects a zip whose central directory marks an entry as a Unix symlink', async () => {

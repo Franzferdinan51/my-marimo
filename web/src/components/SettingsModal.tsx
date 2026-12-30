@@ -250,14 +250,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Phone Access
               </button>
             )}
-            <button
-              type="button"
-              className={`tab-btn${tab === 'workspace' ? ' active' : ''}`}
-              aria-current={tab === 'workspace' ? 'page' : undefined}
-              onClick={() => setTab('workspace')}
-            >
-              Workspace
-            </button>
+            {!isLanClient && (
+              <button
+                type="button"
+                className={`tab-btn${tab === 'workspace' ? ' active' : ''}`}
+                aria-current={tab === 'workspace' ? 'page' : undefined}
+                onClick={() => setTab('workspace')}
+              >
+                Workspace
+              </button>
+            )}
             <button
               type="button"
               className={`tab-btn${tab === 'memory' ? ' active' : ''}`}
@@ -886,7 +888,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
-            {tab === 'workspace' && (
+            {tab === 'workspace' && !isLanClient && (
               <div className="settings-section">
                 <h3>Workspace folder (Space)</h3>
                 <p className="muted-text">

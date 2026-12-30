@@ -210,6 +210,23 @@ describe('workspace read/search/write tools', () => {
     await assert.rejects(() => workspace.undoCheckpoint('cp_missing_000000'), /not found/i);
   });
 
+  it('preserves existing file permissions across write, edit, delete and undo', async () => {
+    const permPath = path.join(workspaceDir, 'perm-test.txt');
+    await fs.writeFile(permPath, 'original\n', 'utf8');
+    await fs.chmod(permPath, 0o640);
+    const write = await tool('write_file').execute({ path: 'perm-test.txt', content: 'updated\n' });
+    assert.match(write, /^Wrote perm-test\.txt/);
+    assert.equal((await fs.stat(permPath)).mode & 0o777, 0o640);
+    const edit = await tool('edit_file').execute({ path: 'perm-test.txt', find: 'updated', replace: 'edited' });
+    assert.match(edit, /^Updated perm-test\.txt/);
+    assert.equal((await fs.stat(permPath)).mode & 0o777, 0o640);
+    const del = await tool('delete_file').execute({ path: 'perm-test.txt' });
+    assert.match(del, /^Deleted perm-test\.txt/);
+    await workspace.undoCheckpoint(checkpointOf(del));
+    assert.equal((await fs.stat(permPath)).mode & 0o777, 0o640);
+    assert.equal(await fs.readFile(permPath, 'utf8'), 'edited\n');
+  });
+
   it('lists checkpoints without leaking file contents', async () => {
     const listed = await workspace.listCheckpoints();
     assert.ok(listed.length > 0);

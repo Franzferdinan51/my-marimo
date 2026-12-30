@@ -260,6 +260,8 @@ export function buildAgentSystemPrompt(
   return parts.join('\n');
 }
 
+const WORKSPACE_FILE_TOOLS = new Set(['write_file', 'edit_file', 'move_file', 'delete_file']);
+
 export interface AgentLoopOptions {
   tools: UnifiedTool[];
   systemPrompt: string;
@@ -406,7 +408,9 @@ export async function executeAgentRun(run: AgentRun, options: AgentLoopOptions):
     if (
       (await toolNeedsConfirmation(tool, call.arguments)) &&
       !options.autoApprove &&
-      !(await options.isToolPreApproved?.(tool.name))
+      // Per-call approval predicates cannot be safely promoted to "Always"
+      // by tool name alone; only static confirmation tools honor pre-approval.
+      (tool.needsApproval ? true : !(await options.isToolPreApproved?.(tool.name)))
     ) {
       run.pendingApproval = {
         toolName: tool.name,
@@ -709,6 +713,11 @@ export class AgentRunner {
       }
       if (approved) {
         if (scope === 'always') {
+          if (WORKSPACE_FILE_TOOLS.has(run.pendingApproval.toolName)) {
+            throw new Error(
+              'Always allow is not available for workspace file changes; choose Session or Once.'
+            );
+          }
           await allowToolAlways(run.pendingApproval.toolName);
         } else if (scope === 'session') {
           this.sessionApproved.add(run.pendingApproval.toolName);

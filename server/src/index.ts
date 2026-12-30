@@ -587,9 +587,17 @@ app.delete('/api/voices/:name', async (req, res) => {
 
 // ── Settings ───────────────────────────────────────────────────────────────
 
-app.get('/api/settings', async (_req, res) => {
+app.get('/api/settings', async (req, res) => {
   const settings = await loadSettings();
-  res.json(toPublicSettings(settings));
+  const publicSettings = toPublicSettings(settings);
+  if (isLanRequest(req)) {
+    // Paired LAN clients cannot change workspaceRoot; don't disclose the
+    // host's absolute workspace path to them either.
+    const { workspaceRoot: _workspaceRoot, ...lanSettings } = publicSettings;
+    res.json(lanSettings);
+    return;
+  }
+  res.json(publicSettings);
 });
 
 app.put('/api/settings', async (req, res) => {

@@ -314,7 +314,12 @@ export const LiveStage: React.FC<LiveStageProps> = ({
   };
 
   const startCall = async (
-    options: { takeover?: boolean; forceVision?: VisionSource; reuseExistingVideo?: boolean } = {}
+    options: {
+      takeover?: boolean;
+      forceVision?: VisionSource;
+      reuseExistingVideo?: boolean;
+      preserveMute?: boolean;
+    } = {}
   ) => {
     setStatusError('');
     setBusyConflict(false);
@@ -484,8 +489,9 @@ export const LiveStage: React.FC<LiveStageProps> = ({
         },
         onLevel: (rms) => setInputLevel(rms)
       });
-      mic.setMuted(false);
-      setMuted(false);
+      const startMuted = options.preserveMute ? muted : false;
+      mic.setMuted(startMuted);
+      setMuted(startMuted);
       await mic.start();
       micRef.current = mic;
 
@@ -561,7 +567,11 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       setSwitchingVision(true);
       suppressConnectChimeRef.current = true;
       endCall('switch_vision', { keepVideo: nextSource !== 'off', keepMute: true });
-      void startCall({ forceVision: nextSource, reuseExistingVideo: nextSource !== 'off' });
+      void startCall({
+        forceVision: nextSource,
+        reuseExistingVideo: nextSource !== 'off',
+        preserveMute: true
+      });
     }
   };
 

@@ -151,10 +151,21 @@ function preflightTarGz(buffer: Buffer): void {
     } else if (type === 'x' || type === 'g') {
       const records = parsePaxRecords(tar.subarray(dataStart, dataEnd));
       for (const record of records) {
+        // GNU tar/bsdtar override the next header's size/path/linkpath with
+        // PAX records. A PAX `size` lets an attacker make preflight skip
+        // padding that the real extractor treats as data (hiding a later
+        // symlink header), so refuse size records outright and only honor
+        // path on per-entry extended headers.
+        if (record.key === 'size') {
+          throw new Error('Archive contains a PAX size record; size overrides are not allowed.');
+        }
         if (record.key === 'linkpath') {
           throw new Error('Archive contains a link entry; links are not allowed.');
         }
-        if (record.key === 'path') pendingPaxPath = record.value;
+        if (/^(GNU\.sparse\.|SCHILY\.xattr\.|LIBARCHIVE)/i.test(record.key)) {
+          throw new Error('Archive contains unsupported PAX metadata; extraction refused.');
+        }
+        if (type === 'x' && record.key === 'path') pendingPaxPath = record.value;
       }
     } else {
       const rawName = cString(header.subarray(0, 100));
@@ -211,6 +222,7 @@ function preflightZip(buffer: Buffer): void {
 
   let cursor = centralOffset;
   let totalUncompressed = 0;
+  const centralEnd = centralOffset + centralSize;
   for (let index = 0; index < entryCount; index += 1) {
     if (cursor + 46 > buffer.length || buffer.readUInt32LE(cursor) !== 0x02014b50) {
       throw new Error('Archive has a malformed zip central directory.');
@@ -249,6 +261,48 @@ function preflightZip(buffer: Buffer): void {
     }
     cursor = next;
   }
+  // Never trust the EOCD entry count alone: walk must consume the entire
+  // declared central directory exactly, so hidden extra entries cannot hide
+  // unvalidated symlinks/special files.
+  if (cursor !== centralEnd) {
+    throw new Error('Archive has a malformed or mismatched zip central directory.');
+  }
+}
+
+async function verifyExtractedTree(root: string, maxBytes: number): Promise<void> {
+  let entries = 0;
+  let totalBytes = 0;
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 64) throw new Error('Archive extracted a directory tree that is too deep.');
+    let dirents: import('node:fs').Dirent[];
+    try {
+      dirents = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const dirent of dirents) {
+      const full = path.join(dir, dirent.name);
+      const stat = await fs.lstat(full);
+      entries += 1;
+      if (entries > MAX_ARCHIVE_MEMBERS) {
+        throw new Error('Archive extracted too many entries.');
+      }
+      if (stat.isSymbolicLink()) {
+        throw new Error('Archive extraction produced a link; refusing the archive.');
+      }
+      if (stat.isDirectory()) {
+        await walk(full, depth + 1);
+      } else if (stat.isFile()) {
+        totalBytes += stat.size;
+        if (totalBytes > maxBytes) {
+          throw new Error('Archive expands to more than the allowed size.');
+        }
+      } else {
+        throw new Error('Archive extraction produced a special file; refusing the archive.');
+      }
+    }
+  };
+  await walk(root, 0);
 }
 
 export async function extractArchive(archivePath: string, destDir: string): Promise<void> {
@@ -280,6 +334,13 @@ export async function extractArchive(archivePath: string, destDir: string): Prom
   } else {
     await execFileAsync('unzip', ['-oq', archivePath, '-d', destDir], { maxBuffer: 8 * 1024 * 1024 });
   }
+  // Validate the actual extracted tree too: central-directory sizes can lie,
+  // so a lying zip bomb must be caught on disk before callers use it (callers
+  // extract into a temporary directory and remove it on failure).
+  await verifyExtractedTree(
+    destDir,
+    isZip ? MAX_ZIP_UNCOMPRESSED_BYTES : MAX_TAR_DECOMPRESSED_BYTES
+  );
 }
 
 export async function pathExists(target: string): Promise<boolean> {

@@ -161,12 +161,27 @@ function sha256(bytes: Buffer): string {
   return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
-async function atomicWriteFile(absPath: string, data: Buffer): Promise<void> {
+async function atomicWriteFile(
+  absPath: string,
+  data: Buffer,
+  modeOverride?: number
+): Promise<void> {
   const parent = path.dirname(absPath);
   await fs.mkdir(parent, { recursive: true });
+  let mode = modeOverride;
+  if (mode === undefined) {
+    mode = 0o600;
+    try {
+      const existing = await fs.stat(absPath);
+      if (existing.isFile()) mode = existing.mode & 0o777;
+    } catch {
+      // New file: keep the private 0600 default.
+    }
+  }
   const tmp = path.join(parent, `.${path.basename(absPath)}.tmp-${crypto.randomBytes(6).toString('hex')}`);
   try {
-    await fs.writeFile(tmp, data, { mode: 0o600 });
+    await fs.writeFile(tmp, data, { mode });
+    await fs.chmod(tmp, mode).catch(() => {});
     await fs.rename(tmp, absPath);
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch(() => {});
@@ -177,6 +192,7 @@ async function atomicWriteFile(absPath: string, data: Buffer): Promise<void> {
 interface CheckpointFileSnapshot {
   relativePath: string;
   existed: boolean;
+  mode?: number;
   dataBase64?: string;
   beforeSha256?: string;
   afterExisted?: boolean;
@@ -197,12 +213,35 @@ function checkpointPath(id: string): string {
   return path.join(CHECKPOINTS_DIR, `${id}.json`);
 }
 
+const MAX_CHECKPOINT_RECORDS = 200;
+
 async function saveCheckpoint(record: WorkspaceCheckpoint): Promise<void> {
-  await fs.mkdir(CHECKPOINTS_DIR, { recursive: true });
+  await fs.mkdir(CHECKPOINTS_DIR, { recursive: true, mode: 0o700 });
+  await fs.chmod(CHECKPOINTS_DIR, 0o700).catch(() => {});
   const filePath = checkpointPath(record.id);
   const tmp = `${filePath}.tmp-${crypto.randomBytes(4).toString('hex')}`;
-  await fs.writeFile(tmp, `${JSON.stringify(record, null, 2)}\n`, 'utf8');
+  await fs.writeFile(tmp, `${JSON.stringify(record, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  await fs.chmod(tmp, 0o600).catch(() => {});
   await fs.rename(tmp, filePath);
+  try {
+    const names = (await fs.readdir(CHECKPOINTS_DIR)).filter(
+      (name) => name.endsWith('.json') && CHECKPOINT_ID_RE.test(name.slice(0, -5))
+    );
+    if (names.length > MAX_CHECKPOINT_RECORDS) {
+      const stats = await Promise.all(
+        names.map(async (name) => {
+          const stat = await fs.stat(path.join(CHECKPOINTS_DIR, name)).catch(() => null);
+          return { name, mtime: stat?.mtimeMs ?? 0 };
+        })
+      );
+      stats.sort((a, b) => b.mtime - a.mtime);
+      for (const stale of stats.slice(MAX_CHECKPOINT_RECORDS)) {
+        await fs.rm(path.join(CHECKPOINTS_DIR, stale.name), { force: true }).catch(() => {});
+      }
+    }
+  } catch {
+    // Retention cleanup is best-effort and must never fail a file mutation.
+  }
 }
 
 async function readCheckpoint(id: string): Promise<WorkspaceCheckpoint> {
@@ -243,6 +282,7 @@ async function captureCheckpoint(
     files.push({
       relativePath: resolved.relativePath,
       existed: true,
+      mode: stat.mode & 0o777,
       dataBase64: bytes.toString('base64'),
       beforeSha256: sha256(bytes)
     });
@@ -379,7 +419,7 @@ export async function undoCheckpoint(
   const restored: string[] = [];
   for (const { file, resolved } of currentStates) {
     if (file.existed && file.dataBase64 !== undefined) {
-      await atomicWriteFile(resolved.absPath, Buffer.from(file.dataBase64, 'base64'));
+      await atomicWriteFile(resolved.absPath, Buffer.from(file.dataBase64, 'base64'), file.mode);
     } else if (file.existed) {
       throw new Error(`Checkpoint is missing saved data for ${file.relativePath}.`);
     } else {

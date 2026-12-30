@@ -117,6 +117,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
   const [busyRunId, setBusyRunId] = useState<string | null>(null);
   const [checkpointBusy, setCheckpointBusy] = useState<string | null>(null);
   const [undoConflicts, setUndoConflicts] = useState<Record<string, string>>({});
+  const [undoneCheckpoints, setUndoneCheckpoints] = useState<Record<string, boolean>>({});
 
   // Skills
   const [skills, setSkills] = useState<SkillMetadata[]>([]);
@@ -245,6 +246,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
     try {
       const result = await undoCheckpoint(id, force);
       setNotice(`Restored ${result.restored.join(', ')} from the undo checkpoint.`);
+      setUndoneCheckpoints((prev) => ({ ...prev, [id]: true }));
       setUndoConflicts((prev) => {
         const next = { ...prev };
         delete next[id];
@@ -854,52 +856,61 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
 
                           {run.steps.length > 0 && (
                             <div className="agent-steps">
-                              {run.steps.map((step) => (
-                                <div key={step.id} className={`agent-step is-${step.kind}`}>
-                                  <div className="agent-step-head">
-                                    <span>{stepLabel(step)}</span>
-                                    <time>{formatTime(step.at)}</time>
-                                  </div>
-                                  {step.args && (
-                                    <pre className="agent-step-pre">
-                                      {truncate(JSON.stringify(step.args))}
-                                    </pre>
-                                  )}
-                                  {step.content && (
-                                    <pre className="agent-step-pre">{truncate(step.content)}</pre>
-                                  )}
-                                  {step.kind === 'tool_result' && checkpointIdForStep(step.content) && (
-                                    <div className="agent-step-actions">
-                                      <button
-                                        type="button"
-                                        className="btn btn-secondary btn-sm"
-                                        disabled={checkpointBusy === checkpointIdForStep(step.content)}
-                                        onClick={() => {
-                                          const id = checkpointIdForStep(step.content);
-                                          if (id) void handleUndoCheckpoint(id, false);
-                                        }}
-                                      >
-                                        {checkpointBusy === checkpointIdForStep(step.content)
-                                          ? 'Undoing…'
-                                          : 'Undo file change'}
-                                      </button>
-                                      {undoConflicts[checkpointIdForStep(step.content) as string] && (
-                                        <button
-                                          type="button"
-                                          className="btn btn-secondary btn-sm"
-                                          disabled={checkpointBusy === checkpointIdForStep(step.content)}
-                                          onClick={() => {
-                                            const id = checkpointIdForStep(step.content);
-                                            if (id) void handleUndoCheckpoint(id, true);
-                                          }}
-                                        >
-                                          Force undo
-                                        </button>
-                                      )}
+                              {run.steps.map((step) => {
+                                const checkpointId =
+                                  step.kind === 'tool_result'
+                                    ? checkpointIdForStep(step.content)
+                                    : null;
+                                const checkpointUndone = checkpointId
+                                  ? Boolean(undoneCheckpoints[checkpointId])
+                                  : false;
+                                return (
+                                  <div key={step.id} className={`agent-step is-${step.kind}`}>
+                                    <div className="agent-step-head">
+                                      <span>{stepLabel(step)}</span>
+                                      <time>{formatTime(step.at)}</time>
                                     </div>
-                                  )}
-                                </div>
-                              ))}
+                                    {step.args && (
+                                      <pre className="agent-step-pre">
+                                        {truncate(JSON.stringify(step.args))}
+                                      </pre>
+                                    )}
+                                    {step.content && (
+                                      <pre className="agent-step-pre">{truncate(step.content)}</pre>
+                                    )}
+                                    {step.kind === 'tool_result' &&
+                                      checkpointId &&
+                                      !checkpointUndone && (
+                                        <div className="agent-step-actions">
+                                          <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            disabled={checkpointBusy === checkpointId}
+                                            onClick={() =>
+                                              void handleUndoCheckpoint(checkpointId, false)
+                                            }
+                                          >
+                                            {checkpointBusy === checkpointId
+                                              ? 'Undoing…'
+                                              : 'Undo file change'}
+                                          </button>
+                                          {undoConflicts[checkpointId] && (
+                                            <button
+                                              type="button"
+                                              className="btn btn-secondary btn-sm"
+                                              disabled={checkpointBusy === checkpointId}
+                                              onClick={() =>
+                                                void handleUndoCheckpoint(checkpointId, true)
+                                              }
+                                            >
+                                              Force undo
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
 
