@@ -121,8 +121,11 @@ export const LiveStage: React.FC<LiveStageProps> = ({
 
   const clientRef = useRef<OmniRealtimeClient | null>(null);
   const callSeqRef = useRef(0);
+  const visionSeqRef = useRef(0);
   const startingRef = useRef(false);
   const visionOffByUserRef = useRef(false);
+  const liveStateRef = useRef(liveState);
+  liveStateRef.current = liveState;
   const micRef = useRef<OmniAudioCapture | null>(null);
   const playerRef = useRef<OmniAudioPlayer | null>(null);
   const videoRef = useRef<OmniVideoCapture | null>(null);
@@ -507,6 +510,8 @@ export const LiveStage: React.FC<LiveStageProps> = ({
           setStatusError(msg);
         }
         stopAllMedia();
+        clientRef.current?.disconnect();
+        clientRef.current = null;
         setVisionSource('off');
         setSwitchingVision(false);
         setLiveState('idle');
@@ -609,6 +614,20 @@ export const LiveStage: React.FC<LiveStageProps> = ({
 
   const switchVision = async (nextSource: VisionSource, nextFacing = facing) => {
     visionOffByUserRef.current = nextSource === 'off';
+    const visionSeq = ++visionSeqRef.current;
+    const wasConnecting = liveStateRef.current === 'connecting';
+    if (wasConnecting) {
+      // Choosing Off or another vision source while the first call is still
+      // waiting on prompts cancels that start so it cannot re-open the camera
+      // after the user's choice.
+      callSeqRef.current += 1;
+      startingRef.current = false;
+      clientRef.current?.disconnect();
+      clientRef.current = null;
+      stopAllMedia();
+      setLiveState('idle');
+    }
+    const callSeqBefore = callSeqRef.current;
     const pop = visionPopoverRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null;
     try {
       pop?.hidePopover?.();
@@ -621,8 +640,11 @@ export const LiveStage: React.FC<LiveStageProps> = ({
     // Call getUserMedia / getDisplayMedia directly inside the click/tap gesture (no setTimeout!)
     // so mobile Safari and Chrome show the camera permission prompt reliably.
     try {
-      await acquireVideo(nextSource, nextFacing);
+      await acquireVideo(nextSource, nextFacing, () =>
+        visionSeqRef.current !== visionSeq || callSeqRef.current !== callSeqBefore
+      );
     } catch (err) {
+      if (visionSeqRef.current !== visionSeq || callSeqRef.current !== callSeqBefore) return;
       setStatusError(
         err instanceof Error
           ? err.message
@@ -634,15 +656,20 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       return;
     }
 
-    if (liveState === 'active') {
-      // Restart the session cleanly with the already-approved video stream (keeps gesture valid).
+    // A newer pick, hang-up, or new call superseded this one while the
+    // permission prompt was open. acquireVideo cancelled its own capture.
+    if (visionSeqRef.current !== visionSeq || callSeqRef.current !== callSeqBefore) return;
+
+    if (wasConnecting || liveStateRef.current === 'active') {
+      if (liveStateRef.current === 'active') {
+        endCall('switch_vision', { keepVideo: nextSource !== 'off', keepMute: true });
+      }
       setSwitchingVision(true);
       suppressConnectChimeRef.current = true;
-      endCall('switch_vision', { keepVideo: nextSource !== 'off', keepMute: true });
       void startCall({
         takeover: true,
         forceVision: nextSource,
-        reuseExistingVideo: nextSource !== 'off',
+        reuseExistingVideo: nextSource !== 'off' && Boolean(videoRef.current),
         preserveMute: true
       });
     }
