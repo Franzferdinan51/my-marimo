@@ -134,7 +134,7 @@ export class OmniRealtimeClient {
     const prev = this.ws;
     this.ws = null;
     this.ready = false;
-    if (prev && prev.readyState === WebSocket.OPEN) {
+    if (prev && (prev.readyState === WebSocket.OPEN || prev.readyState === WebSocket.CONNECTING)) {
       prev.close();
     }
   }

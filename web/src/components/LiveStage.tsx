@@ -666,9 +666,10 @@ export const LiveStage: React.FC<LiveStageProps> = ({
       // after the user's choice.
       callSeqRef.current += 1;
       startingRef.current = false;
-      clientRef.current?.disconnect();
+      clientRef.current?.close('switch_vision');
       clientRef.current = null;
       stopAllMedia();
+      setToolConfirm(null);
       setLiveState('idle');
     }
     const callSeqBefore = callSeqRef.current;
