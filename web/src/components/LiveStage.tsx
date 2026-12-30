@@ -1294,11 +1294,33 @@ export const LiveStage: React.FC<LiveStageProps> = ({
           <button
             type="button"
             className={`dock-btn${muted ? ' is-muted' : ''}`}
-            onClick={handleToggleMute}
-            disabled={liveState === 'idle'}
-            aria-label={liveState === 'idle' ? 'Microphone (start a call first)' : muted ? 'Unmute microphone' : 'Mute microphone'}
-            aria-pressed={muted}
-            title={liveState === 'idle' ? 'Start a call to use the microphone' : muted ? 'Unmute' : 'Mute'}
+            onClick={() => {
+              if (liveState === 'idle') {
+                if (connected) void startCall();
+                else onOpenSettings();
+              } else {
+                handleToggleMute();
+              }
+            }}
+            aria-label={
+              liveState === 'idle'
+                ? connected
+                  ? 'Start talking'
+                  : 'Connect to use the microphone'
+                : muted
+                  ? 'Unmute microphone'
+                  : 'Mute microphone'
+            }
+            aria-pressed={liveState === 'idle' ? undefined : muted}
+            title={
+              liveState === 'idle'
+                ? connected
+                  ? 'Tap to start talking with your microphone'
+                  : 'Connect first to use the microphone'
+                : muted
+                  ? 'Unmute'
+                  : 'Mute'
+            }
           >
             {muted ? <MicOff size={19} /> : <Mic size={19} />}
           </button>
