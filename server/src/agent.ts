@@ -276,6 +276,7 @@ export interface AgentLoopOptions {
   onProgress?: (run: AgentRun) => Promise<void> | void;
   isCancelled?: () => boolean | Promise<boolean>;
   isToolPreApproved?: (toolName: string) => boolean | Promise<boolean>;
+  isToolSessionApproved?: (toolName: string) => boolean | Promise<boolean>;
 }
 
 function pushStep(run: AgentRun, step: Omit<AgentStep, 'id' | 'at'>): void {
@@ -409,8 +410,11 @@ export async function executeAgentRun(run: AgentRun, options: AgentLoopOptions):
       (await toolNeedsConfirmation(tool, call.arguments)) &&
       !options.autoApprove &&
       // Per-call approval predicates cannot be safely promoted to "Always"
-      // by tool name alone; only static confirmation tools honor pre-approval.
-      (tool.needsApproval ? true : !(await options.isToolPreApproved?.(tool.name)))
+      // by tool name alone; honor session approvals separately and let only
+      // static confirmation tools use the persistent pre-approval list.
+      (tool.needsApproval
+        ? !(await options.isToolSessionApproved?.(tool.name))
+        : !(await options.isToolPreApproved?.(tool.name)))
     ) {
       run.pendingApproval = {
         toolName: tool.name,
@@ -566,7 +570,7 @@ export type AgentSubagentFn = (input: { goal: string; context?: string }) => Pro
 export interface AgentRunnerDeps {
   runTextTurn: AgentLoopOptions['runTextTurn'];
   buildTools: (context?: BuiltinToolContext) => Promise<UnifiedTool[]>;
-  buildSystemPrompt: (tools: UnifiedTool[]) => Promise<string>;
+  buildSystemPrompt: (tools: UnifiedTool[], options?: { maxSteps?: number }) => Promise<string>;
   buildAnswerSystemPrompt?: (tools: UnifiedTool[]) => Promise<string>;
   maxSteps?: number;
   /** Dynamic per-run step budget; takes precedence over maxSteps when set. */
@@ -669,6 +673,7 @@ export class AgentRunner {
       autoApprove: this.deps.autoApprove ?? false,
       isToolPreApproved: async (toolName) =>
         this.sessionApproved.has(toolName) || (await isToolAlwaysAllowed(toolName)),
+      isToolSessionApproved: (toolName) => this.sessionApproved.has(toolName),
       onProgress: async (updated) => {
         const latest = await getAgentRun(updated.id).catch(() => null);
         if (latest?.cancelRequested) updated.cancelRequested = true;
@@ -774,7 +779,8 @@ export class AgentRunner {
     const context = typeof input.context === 'string' ? input.context.trim() : '';
     const allTools = await this.deps.buildTools(undefined);
     const subTools = allTools.filter((tool) => !tool.requireConfirm && tool.name !== 'delegate_task');
-    const systemPrompt = await this.deps.buildSystemPrompt(subTools);
+    const subMaxSteps = Math.min(4, this.deps.maxSteps ?? DEFAULT_AGENT_MAX_STEPS);
+    const systemPrompt = await this.deps.buildSystemPrompt(subTools, { maxSteps: subMaxSteps });
     const answerSystemPrompt = this.deps.buildAnswerSystemPrompt
       ? await this.deps.buildAnswerSystemPrompt(subTools)
       : undefined;
@@ -797,7 +803,7 @@ export class AgentRunner {
       systemPrompt,
       answerSystemPrompt,
       runTextTurn: this.deps.runTextTurn,
-      maxSteps: Math.min(4, this.deps.maxSteps ?? DEFAULT_AGENT_MAX_STEPS),
+      maxSteps: subMaxSteps,
       timeoutMs: this.deps.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS,
       autoApprove: true
     });

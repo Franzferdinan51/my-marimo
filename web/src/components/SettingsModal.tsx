@@ -66,6 +66,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onRefreshStatus,
   onClose
 }) => {
+  const [agentStepsInput, setAgentStepsInput] = useState(String(settings.agentMaxSteps ?? 8));
+  const [workspaceInput, setWorkspaceInput] = useState(settings.workspaceRoot ?? '');
   const [tab, setTab] = useState<TabId>(isLanClient ? 'live' : 'runtime');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [env, setEnv] = useState<EnvCheckResult | null>(null);
@@ -76,11 +78,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [errMsg, setErrMsg] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [pinSecondsLeft, setPinSecondsLeft] = useState<number | null>(null);
-  const [workspaceInput, setWorkspaceInput] = useState(settings.workspaceRoot ?? '');
 
   useEffect(() => {
     setWorkspaceInput(settings.workspaceRoot ?? '');
   }, [settings.workspaceRoot]);
+
+  useEffect(() => {
+    setAgentStepsInput(String(settings.agentMaxSteps ?? 8));
+  }, [settings.agentMaxSteps]);
 
   useEffect(() => {
     const expiresAt = lan?.activePin?.expiresAt;
@@ -1046,11 +1051,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     min={1}
                     max={24}
                     className="text-input"
-                    defaultValue={settings.agentMaxSteps ?? 8}
-                    onBlur={(e) => void patch({ agentMaxSteps: Number(e.target.value) })}
+                    value={agentStepsInput}
+                    onChange={(e) => setAgentStepsInput(e.target.value)}
+                    onBlur={(e) => {
+                      const trimmed = e.target.value.trim();
+                      const parsed = Number(trimmed);
+                      if (!trimmed || !Number.isFinite(parsed)) {
+                        setAgentStepsInput(String(settings.agentMaxSteps ?? 8));
+                        return;
+                      }
+                      const clamped = Math.min(24, Math.max(1, Math.round(parsed)));
+                      setAgentStepsInput(String(clamped));
+                      if (clamped !== (settings.agentMaxSteps ?? 8)) {
+                        void patch({ agentMaxSteps: clamped });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
                   />
                   <p className="muted-text">
-                    Higher lets the agent chain more tool calls per request (1–24, default 8). Applies to new agent runs.
+                    Higher lets the agent chain more tool calls per request (1–24, default 8). Applies to agent runs and typed chat with tools.
                   </p>
                 </div>
               </div>

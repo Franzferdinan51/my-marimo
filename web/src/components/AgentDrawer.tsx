@@ -59,6 +59,8 @@ interface AgentDrawerProps {
   onClose: () => void;
 }
 
+const WORKSPACE_FILE_TOOLS = new Set(['write_file', 'edit_file', 'move_file', 'delete_file']);
+
 type AgentTab = 'runs' | 'skills' | 'automations' | 'plugins';
 type ScheduleKind = AutomationSchedule['kind'];
 
@@ -785,15 +787,17 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({ open, onClose }) => {
                               >
                                 <ShieldCheck size={12} aria-hidden="true" /> Session
                               </button>
-                              <button
-                                type="button"
-                                className="mini-action-btn"
-                                disabled={busyRunId === run.id}
-                                onClick={() => void handleApprove(run.id, true, 'always')}
-                                title="Always allow this tool in future runs (manage in Plugins tab)"
-                              >
-                                Always
-                              </button>
+                              {!WORKSPACE_FILE_TOOLS.has(run.pendingApproval?.toolName ?? '') && (
+                                <button
+                                  type="button"
+                                  className="mini-action-btn"
+                                  disabled={busyRunId === run.id}
+                                  onClick={() => void handleApprove(run.id, true, 'always')}
+                                  title="Always allow this tool in future runs (manage in Plugins tab)"
+                                >
+                                  Always
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="mini-action-btn btn-danger"

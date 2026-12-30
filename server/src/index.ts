@@ -179,7 +179,10 @@ const omniBridge = new OmniBridgeManager({
 
 const AGENT_MAX_STEPS = 8;
 
-async function buildAgentPromptForTools(tools: UnifiedTool[]): Promise<string> {
+async function buildAgentPromptForTools(
+  tools: UnifiedTool[],
+  options?: { maxSteps?: number }
+): Promise<string> {
   const [settings, mcpConfig, due] = await Promise.all([
     loadSettings(),
     loadEffectiveMcpConfig(),
@@ -200,7 +203,7 @@ async function buildAgentPromptForTools(tools: UnifiedTool[]): Promise<string> {
     language: settings.omniLanguage
   });
   return composeAgentSystemPrompt(base, tools, {
-    maxSteps: settings.agentMaxSteps,
+    maxSteps: options?.maxSteps ?? settings.agentMaxSteps,
     toolCount: tools.length
   });
 }
@@ -234,7 +237,7 @@ const agentRunner = new AgentRunner({
       ...(workspaceRoot ? { workspaceRoot } : {})
     });
   },
-  buildSystemPrompt: (tools) => buildAgentPromptForTools(tools),
+  buildSystemPrompt: (tools, options) => buildAgentPromptForTools(tools, options),
   buildAnswerSystemPrompt: () => buildAgentAnswerPrompt(),
   maxSteps: AGENT_MAX_STEPS,
   getMaxSteps: async () => (await loadSettings()).agentMaxSteps,
@@ -597,17 +600,17 @@ app.delete('/api/voices/:name', async (req, res) => {
 
 // ── Settings ───────────────────────────────────────────────────────────────
 
+function redactLanSettings(publicSettings: ReturnType<typeof toPublicSettings>) {
+  // Paired LAN clients cannot change host-only settings; don't disclose the
+  // host's absolute workspace path or step budget in GET or PUT responses.
+  const { workspaceRoot: _workspaceRoot, agentMaxSteps: _agentMaxSteps, ...lanSettings } = publicSettings;
+  return lanSettings;
+}
+
 app.get('/api/settings', async (req, res) => {
   const settings = await loadSettings();
   const publicSettings = toPublicSettings(settings);
-  if (isLanRequest(req)) {
-    // Paired LAN clients cannot change workspaceRoot; don't disclose the
-    // host's absolute workspace path to them either.
-    const { workspaceRoot: _workspaceRoot, agentMaxSteps: _agentMaxSteps, ...lanSettings } = publicSettings;
-    res.json(lanSettings);
-    return;
-  }
-  res.json(publicSettings);
+  res.json(isLanRequest(req) ? redactLanSettings(publicSettings) : publicSettings);
 });
 
 app.put('/api/settings', async (req, res) => {
@@ -633,7 +636,8 @@ app.put('/api/settings', async (req, res) => {
       incoming.workspaceRoot = await prepareWorkspaceRoot(incoming.workspaceRoot);
     }
     const saved = await saveSettings(incoming);
-    res.json(toPublicSettings(saved));
+    const publicSettings = toPublicSettings(saved);
+    res.json(isLanRequest(req) ? redactLanSettings(publicSettings) : publicSettings);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -1308,6 +1312,7 @@ app.post('/api/chat/text', async (req, res) => {
       tools: activeTools,
       systemPrompt,
       answerSystemPrompt,
+      maxSteps: settings.agentMaxSteps,
       runTextTurn: (msgs, opts) =>
         omniBridge.runTextTurn(msgs, {
           systemPrompt: opts.systemPrompt,
