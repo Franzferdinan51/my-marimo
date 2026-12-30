@@ -58,8 +58,12 @@ function assertSafeArchiveEntry(entry: string): void {
 async function listEntries(archivePath: string, isZip: boolean): Promise<string[]> {
   const useTar = process.platform !== 'linux';
   const command = useTar ? 'tar' : 'unzip';
-  const args = useTar ? (isZip ? ['-tf', archivePath] : ['-tzf', archivePath]) : ['-Z1', archivePath];
-  const { stdout } = await execFileAsync(command, args, { maxBuffer: 8 * 1024 * 1024 });
+  // Run with the archive directory as cwd and pass the bare filename: GNU tar
+  // on Windows treats `C:\...` as a remote host spec ("Cannot connect to C").
+  const cwd = path.dirname(archivePath);
+  const archiveArg = path.basename(archivePath);
+  const args = useTar ? (isZip ? ['-tf', archiveArg] : ['-tzf', archiveArg]) : ['-Z1', archiveArg];
+  const { stdout } = await execFileAsync(command, args, { cwd, maxBuffer: 8 * 1024 * 1024 });
   return stdout
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -327,12 +331,25 @@ export async function extractArchive(archivePath: string, destDir: string): Prom
   for (const entry of entries) assertSafeArchiveEntry(entry);
 
   const useTar = process.platform !== 'linux';
+  const cwd = path.dirname(archivePath);
+  const archiveArg = path.basename(archivePath);
+  const relativeDest = path.relative(cwd, destDir) || '.';
+  const destArg = path.isAbsolute(relativeDest) ? destDir : relativeDest;
   if (isTarGz) {
-    await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir], { maxBuffer: 8 * 1024 * 1024 });
+    await execFileAsync('tar', ['-xzf', archiveArg, '-C', destArg], {
+      cwd,
+      maxBuffer: 8 * 1024 * 1024
+    });
   } else if (useTar) {
-    await execFileAsync('tar', ['-xf', archivePath, '-C', destDir], { maxBuffer: 8 * 1024 * 1024 });
+    await execFileAsync('tar', ['-xf', archiveArg, '-C', destArg], {
+      cwd,
+      maxBuffer: 8 * 1024 * 1024
+    });
   } else {
-    await execFileAsync('unzip', ['-oq', archivePath, '-d', destDir], { maxBuffer: 8 * 1024 * 1024 });
+    await execFileAsync('unzip', ['-oq', archiveArg, '-d', destArg], {
+      cwd,
+      maxBuffer: 8 * 1024 * 1024
+    });
   }
   // Validate the actual extracted tree too: central-directory sizes can lie,
   // so a lying zip bomb must be caught on disk before callers use it (callers
