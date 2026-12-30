@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_BACKEND_PLUGIN_ID, type PluginsConfig } from './plugins/types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,6 +15,8 @@ export const PHOTOS_DIR = path.join(DATA_DIR, 'photos');
 export const SKILLS_DIR = path.join(DATA_DIR, 'skills');
 export const SETTINGS_PATH = path.join(DATA_DIR, 'settings.json');
 export const MCP_CONFIG_PATH = path.join(DATA_DIR, 'mcp.json');
+export const PLUGINS_CONFIG_PATH = path.join(DATA_DIR, 'plugins.json');
+export const PLUGINS_DIR = path.join(DATA_DIR, 'plugins');
 export const CERTS_DIR = path.join(DATA_DIR, 'certs');
 export const VOICES_DIR = path.join(DATA_DIR, 'voices');
 export const LAN_DEVICES_PATH = path.join(DATA_DIR, 'lan-devices.json');
@@ -47,6 +50,10 @@ export interface AppSettings {
   omniMoeCpuLayers: number | null;
   omniContextSize: number;
   managedEnginePort: number;
+  /** Per-plugin settings slices, keyed by plugin id (see PLUGINS.md). */
+  plugins: Record<string, Record<string, unknown>>;
+  /** Avatar renderer plugin selected in the web client ('orb' is built in). */
+  avatarPluginId: string;
   onboardingCompleted: boolean;
   theme: 'light' | 'dark-moss';
   growthFeedbackMode: GrowthFeedbackMode;
@@ -99,6 +106,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   omniMoeCpuLayers: null,
   omniContextSize: DEFAULT_OMNI_CONTEXT_TOKENS,
   managedEnginePort: DEFAULT_MANAGED_ENGINE_PORT,
+  plugins: {},
+  avatarPluginId: 'orb',
   onboardingCompleted: false,
   theme: 'light',
   growthFeedbackMode: 'review',
@@ -178,6 +187,29 @@ function sanitizeContextSize(value: unknown): number {
   return DEFAULT_SETTINGS.omniContextSize;
 }
 
+function sanitizePluginSettingsMap(
+  value: unknown
+): Record<string, Record<string, unknown>> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [id, slice] of Object.entries(value as Record<string, unknown>)) {
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) continue;
+    if (slice && typeof slice === 'object' && !Array.isArray(slice)) {
+      out[id] = { ...(slice as Record<string, unknown>) };
+    }
+  }
+  return out;
+}
+
+function sanitizeAvatarPluginId(value: unknown): string {
+  if (typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value.trim())) {
+    return value.trim();
+  }
+  return DEFAULT_SETTINGS.avatarPluginId;
+}
+
 function sanitizeMoeLayers(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 64) {
@@ -225,6 +257,8 @@ export function sanitizeSettings(raw: Partial<AppSettings> & Record<string, unkn
     omniMoeCpuLayers: sanitizeMoeLayers(raw.omniMoeCpuLayers),
     omniContextSize: sanitizeContextSize(raw.omniContextSize),
     managedEnginePort: sanitizePort(raw.managedEnginePort, DEFAULT_MANAGED_ENGINE_PORT),
+    plugins: sanitizePluginSettingsMap(raw.plugins),
+    avatarPluginId: sanitizeAvatarPluginId(raw.avatarPluginId),
     onboardingCompleted:
       typeof raw.onboardingCompleted === 'boolean'
         ? raw.onboardingCompleted
@@ -362,6 +396,52 @@ export async function saveSettings(next: Partial<AppSettings> & { clearOmniApiKe
   });
   await writeJsonAtomic(SETTINGS_PATH, merged);
   return merged;
+}
+
+export const DEFAULT_PLUGINS_CONFIG: PluginsConfig = {
+  activeBackend: DEFAULT_BACKEND_PLUGIN_ID,
+  disabled: []
+};
+
+export function sanitizePluginsConfig(
+  raw: Partial<PluginsConfig> & Record<string, unknown>
+): PluginsConfig {
+  const activeBackend =
+    typeof raw.activeBackend === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(raw.activeBackend.trim())
+      ? raw.activeBackend.trim()
+      : DEFAULT_PLUGINS_CONFIG.activeBackend;
+  const disabled = Array.isArray(raw.disabled)
+    ? [
+        ...new Set(
+          raw.disabled.filter(
+            (id): id is string =>
+              typeof id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(id.trim())
+          ).map((id) => id.trim())
+        )
+      ]
+    : [];
+  return { activeBackend, disabled };
+}
+
+export async function loadPluginsConfig(): Promise<PluginsConfig> {
+  try {
+    const text = await fs.readFile(PLUGINS_CONFIG_PATH, 'utf8');
+    const parsed = JSON.parse(text) as Partial<PluginsConfig> & Record<string, unknown>;
+    return sanitizePluginsConfig(parsed);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      await writeJsonAtomic(PLUGINS_CONFIG_PATH, DEFAULT_PLUGINS_CONFIG);
+      return { ...DEFAULT_PLUGINS_CONFIG, disabled: [] };
+    }
+    return { ...DEFAULT_PLUGINS_CONFIG, disabled: [] };
+  }
+}
+
+export async function savePluginsConfig(next: Partial<PluginsConfig>): Promise<PluginsConfig> {
+  const current = await loadPluginsConfig();
+  const sanitized = sanitizePluginsConfig({ ...current, ...next });
+  await writeJsonAtomic(PLUGINS_CONFIG_PATH, sanitized);
+  return sanitized;
 }
 
 export async function loadMcpConfig(): Promise<McpConfig> {
