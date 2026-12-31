@@ -5,7 +5,8 @@ import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer, type RawData } from 'ws';
 import { saveChat, type ChatMode, type StoredChatMessage } from './chats.js';
-import { VOICES_DIR, normalizeEndpoint, type AppSettings, type McpConfig } from './config.js';
+import { normalizeEndpoint, type AppSettings, type McpConfig } from './config.js';
+import { resolveVoiceFile } from './voices.js';
 import type { McpManager } from './mcp.js';
 import { buildOmniSystemPrompt } from './memory.js';
 import { savePhotoFromBase64 } from './photos.js';
@@ -819,14 +820,16 @@ export class OmniBridgeManager {
 
     let refAudioBase64: string | undefined;
     if (settings.omniVoiceFile && settings.runtimeMode !== 'external-gateway') {
-      const safeName = path.basename(settings.omniVoiceFile);
       try {
-        const wavBuf = await fs.readFile(path.join(VOICES_DIR, safeName));
-        if (wavBuf.length > 0) {
-          refAudioBase64 = wavBuf.toString('base64');
+        const voicePath = await resolveVoiceFile(path.basename(settings.omniVoiceFile));
+        if (voicePath) {
+          const wavBuf = await fs.readFile(voicePath);
+          if (wavBuf.length > 0) {
+            refAudioBase64 = wavBuf.toString('base64');
+          }
         }
       } catch {
-        // Ignore missing custom voice file and fall back to engine default.
+        // Ignore missing voice file and fall back to engine default.
       }
     }
 

@@ -25,6 +25,12 @@ import {
   type AppSettings,
   type McpConfig
 } from './config.js';
+import {
+  isSafeVoiceFile,
+  listAllVoices,
+  presetForFile,
+  resolveVoiceFile
+} from './voices.js';
 import tls from 'node:tls';
 import {
   LAN_COOKIE_NAME,
@@ -673,16 +679,30 @@ app.delete('/api/lan/devices/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
-// ── Custom voice reference WAVs (data/voices/) ─────────────────────────────
+// ── Reference voices (built-in presets in assets/voices/ + custom data/voices/) ──
 
 app.get('/api/voices', async (_req, res) => {
   try {
-    await fs.promises.mkdir(VOICES_DIR, { recursive: true });
-    const entries = await fs.promises.readdir(VOICES_DIR);
-    const voices = entries
-      .filter((name) => name.toLowerCase().endsWith('.wav') && /^[a-zA-Z0-9_.-]+$/.test(name))
-      .sort();
-    res.json({ voices });
+    res.json(await listAllVoices());
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/voices/preview/:name', async (req, res) => {
+  try {
+    const fullPath = await resolveVoiceFile(String(req.params.name ?? ''));
+    if (!fullPath) {
+      res.status(404).json({ error: 'Voice not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.sendFile(fullPath, (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'Voice not found.' });
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -696,6 +716,14 @@ app.post(
       const rawName = String(req.headers['x-voice-filename'] ?? 'custom-voice.wav');
       const cleaned = path.basename(rawName).replace(/[^a-zA-Z0-9_.-]/g, '_');
       const filename = cleaned.toLowerCase().endsWith('.wav') ? cleaned : `${cleaned}.wav`;
+      if (!isSafeVoiceFile(filename)) {
+        res.status(400).json({ error: 'Invalid voice filename. Use letters, numbers, dots, dashes or underscores.' });
+        return;
+      }
+      if (presetForFile(filename)) {
+        res.status(400).json({ error: 'That filename is reserved by a built-in preset. Rename your clip before uploading.' });
+        return;
+      }
       const body = req.body as Buffer;
       if (!Buffer.isBuffer(body) || body.length < 44 || body.subarray(0, 4).toString('ascii') !== 'RIFF') {
         res.status(400).json({ error: 'Please upload a valid .wav audio file (max 5 MB).' });
@@ -715,6 +743,10 @@ app.delete('/api/voices/:name', async (req, res) => {
     const safeName = path.basename(req.params.name).replace(/[^a-zA-Z0-9_.-]/g, '');
     if (!safeName.toLowerCase().endsWith('.wav')) {
       res.status(400).json({ error: 'Invalid voice filename.' });
+      return;
+    }
+    if (presetForFile(safeName)) {
+      res.status(400).json({ error: 'Preset voices cannot be removed. Pick another voice or upload a custom clip.' });
       return;
     }
     await fs.promises.unlink(path.join(VOICES_DIR, safeName)).catch(() => {});

@@ -21,7 +21,8 @@ import {
   setReminderCompleted,
   type RemoveEntryResult
 } from './memory.js';
-import { AGENT_RUNS_DIR, VOICES_DIR, loadSettings, saveSettings, type McpConfig } from './config.js';
+import { AGENT_RUNS_DIR, loadSettings, saveSettings, type McpConfig } from './config.js';
+import { listAllVoices, presetForFile, resolveVoiceFile, VOICE_PRESETS } from './voices.js';
 import type { McpManager, McpServerStatus } from './mcp.js';
 import { snoozeReminder } from './reminders.js';
 import { listSkills, loadSkillByName } from './skills.js';
@@ -618,16 +619,36 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
     {
       name: 'list_voices',
       displayName: 'list_voices',
-      description: 'List available reference voice (.wav) files for the live assistant.',
+      description: 'List available reference voice (.wav) files for the live assistant, including built-in presets.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       source: 'builtin',
       requireConfirm: false,
       execute: async () => {
         try {
           const current = await loadSettings();
-          const files = (await fs.readdir(VOICES_DIR)).filter((name) => name.toLowerCase().endsWith('.wav'));
-          if (files.length === 0) return `No custom voice files installed. Current voice: ${current.omniVoiceFile || 'default'}.`;
-          return `Current voice: ${current.omniVoiceFile || 'default'}\nAvailable: ${files.join(', ')}`;
+          const { presets, custom } = await listAllVoices();
+          const lines: string[] = [];
+          const selectedPreset = current.omniVoiceFile ? presetForFile(current.omniVoiceFile) : undefined;
+          lines.push(
+            `Current voice: ${
+              current.omniVoiceFile
+                ? selectedPreset
+                  ? `${selectedPreset.name} (${current.omniVoiceFile})`
+                  : current.omniVoiceFile
+                : 'default'
+            }`
+          );
+          if (presets.length > 0) {
+            lines.push(
+              `Preset voices: ${presets.map((preset) => `${preset.name} [${preset.file}]`).join('; ')}`
+            );
+          }
+          if (custom.length > 0) {
+            lines.push(`Custom voices: ${custom.join(', ')}`);
+          } else {
+            lines.push('Custom voices: none uploaded.');
+          }
+          return lines.join('\n');
         } catch {
           return 'Error: could not list voices.';
         }
@@ -637,11 +658,15 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
       name: 'set_voice',
       displayName: 'set_voice',
       description:
-        'Change the live assistant voice to an installed reference voice (.wav from list_voices), or reset to the default voice with an empty string. Takes effect on the next voice call.',
+        'Change the live assistant voice to a built-in preset name/filename or an uploaded reference voice (.wav from list_voices), or reset to the default voice with an empty string. Takes effect on the next voice call.',
       inputSchema: {
         type: 'object',
         properties: {
-          voice: { type: 'string', description: 'Voice .wav filename, or empty string for the default voice.' }
+          voice: {
+            type: 'string',
+            description:
+              'Preset name (e.g. Daniel or Samantha), a .wav filename from list_voices, or empty string for the default voice.'
+          }
         },
         required: ['voice'],
         additionalProperties: false
@@ -650,20 +675,29 @@ export function getBuiltinTools(context?: BuiltinToolContext): UnifiedTool[] {
       requireConfirm: false,
       execute: async (args) => {
         const requested = typeof args.voice === 'string' ? args.voice.trim() : '';
+        let filename = requested;
         if (requested !== '') {
-          if (!/^[A-Za-z0-9_.-]+\.wav$/i.test(requested) || requested.includes('..')) {
-            return 'Error: voice must be a .wav filename from list_voices.';
+          const byName = VOICE_PRESETS.find(
+            (preset) =>
+              preset.name.toLowerCase() === requested.toLowerCase() ||
+              preset.file.toLowerCase() === requested.toLowerCase()
+          );
+          if (byName) {
+            filename = byName.file;
+          } else if (!/^[A-Za-z0-9_.-]+\.wav$/i.test(requested) || requested.includes('..')) {
+            return 'Error: voice must be a preset name or a .wav filename from list_voices.';
           }
-          try {
-            await fs.access(path.join(VOICES_DIR, requested));
-          } catch {
+          const resolved = await resolveVoiceFile(filename);
+          if (!resolved) {
             return `Error: voice "${requested}" was not found. Use list_voices to see installed voices.`;
           }
         }
-        const saved = await saveSettings({ omniVoiceFile: requested });
-        return saved.omniVoiceFile
-          ? `Voice set to ${saved.omniVoiceFile}. It will be used on the next voice call.`
-          : 'Voice reset to the default MiniCPM-o voice for the next call.';
+        const saved = await saveSettings({ omniVoiceFile: filename });
+        if (!saved.omniVoiceFile) {
+          return 'Voice reset to the default MiniCPM-o voice for the next call.';
+        }
+        const preset = presetForFile(saved.omniVoiceFile);
+        return `Voice set to ${preset ? `${preset.name} (${saved.omniVoiceFile})` : saved.omniVoiceFile}. It will be used on the next voice call.`;
       }
     },
     ...getExtraBuiltinTools(runSubagent),

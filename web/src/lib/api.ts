@@ -477,7 +477,20 @@ export const undoReflection = (previousMemoryContent?: string, previousVoiceCont
 
 export const getMcpState = () =>
   requestJson<{ config?: McpConfig; statuses: McpServerStatus[] }>('/api/mcp');
-export const listVoices = () => requestJson<{ voices: string[] }>('/api/voices');
+export interface VoicePreset {
+  file: string;
+  name: string;
+  description: string;
+  language: 'en' | 'zh' | string;
+}
+export interface VoicesResponse {
+  voices: string[];
+  presets?: VoicePreset[];
+  custom?: string[];
+}
+export const listVoices = () => requestJson<VoicesResponse>('/api/voices');
+export const voicePreviewUrl = (name: string) =>
+  `${getApiBase()}/api/voices/preview/${encodeURIComponent(name)}`;
 export async function uploadVoiceFile(file: File): Promise<{ ok: boolean; filename: string; sizeBytes: number }> {
   const buf = await file.arrayBuffer();
   const resp = await fetch(`${getApiBase()}/api/voices`, {

@@ -31,12 +31,14 @@ import {
   toggleMcpServer,
   updateSettings,
   uploadVoiceFile,
+  voicePreviewUrl,
   type EnvCheckResult,
   type LanStatus,
   type McpServerStatus,
   type OmniStatus,
   type PublicAppSettings,
-  type RuntimeMode
+  type RuntimeMode,
+  type VoicePreset
 } from '../lib/api';
 import { playConnectChime, previewReminderSound, unlockAudio } from '../lib/alerts';
 import { OmniAudioCapture } from '../lib/omniAudio';
@@ -78,6 +80,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [lan, setLan] = useState<LanStatus | null>(null);
   const [mcpStatuses, setMcpStatuses] = useState<McpServerStatus[]>([]);
   const [voices, setVoices] = useState<string[]>([]);
+  const [voicePresets, setVoicePresets] = useState<VoicePreset[]>([]);
+  const [customVoices, setCustomVoices] = useState<string[]>([]);
+  const voicePreviewRef = useRef<HTMLAudioElement | null>(null);
+  const [voicePreviewError, setVoicePreviewError] = useState('');
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
   const [permissions, setPermissions] = useState<Record<BrowserPermissionName, BrowserPermissionState>>({
     microphone: 'unknown',
@@ -101,6 +107,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [pinSecondsLeft, setPinSecondsLeft] = useState<number | null>(null);
   const [appInfo, setAppInfo] = useState<{ version?: string; bundle?: string } | null>(null);
+
+  const applyVoiceList = (res: Awaited<ReturnType<typeof listVoices>>) => {
+    setVoices(res.voices);
+    setVoicePresets(res.presets ?? []);
+    setCustomVoices(
+      res.custom ?? res.voices.filter((file) => !(res.presets ?? []).some((preset) => preset.file === file))
+    );
+  };
+
+  const loadVoices = async () => {
+    applyVoiceList(await listVoices());
+  };
 
   const refreshMicDevices = () => {
     const md = navigator.mediaDevices;
@@ -334,7 +352,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
     void getEnvCheck().then(setEnv).catch(() => {});
     void getLanStatus().then(setLan).catch(() => {});
-    void listVoices().then((res) => setVoices(res.voices)).catch(() => {});
+    void loadVoices().catch(() => {});
   }, [open, isLanClient]);
 
   if (!open) return null;
@@ -815,10 +833,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) => void patch({ omniVoiceFile: e.target.value })}
                     >
                       <option value="">Default MiniCPM-o 5.5 voice</option>
-                      {voices.map((v) => (
+                      {voicePresets.length > 0 && (
+                        <optgroup label={`Preset voices (${voicePresets.length})`}>
+                          {voicePresets.map((preset) => (
+                            <option key={preset.file} value={preset.file}>
+                              {preset.name} — {preset.description}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {customVoices.length > 0 && (
+                        <optgroup label="Your uploads">
+                          {customVoices.map((v) => (
+                            <option key={v} value={v}>{v}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {voicePresets.length === 0 && customVoices.length === 0 && voices.map((v) => (
                         <option key={v} value={v}>{v}</option>
                       ))}
                     </select>
+                    {settings.omniVoiceFile && (
+                      <div className="field-stack">
+                        <div className="inline-row">
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            onClick={() => {
+                              const audio = voicePreviewRef.current;
+                              if (!audio) return;
+                              setVoicePreviewError('');
+                              audio.currentTime = 0;
+                              void audio
+                                .play()
+                                .catch(() => setVoicePreviewError('Could not play the preview. Check that the voice file exists and your output is not muted.'));
+                            }}
+                          >
+                            <Play size={14} /> Play voice sample
+                          </button>
+                          <span className="muted-text">
+                            {voicePresets.find((p) => p.file === settings.omniVoiceFile)?.description ||
+                              'Custom reference clip'}
+                          </span>
+                        </div>
+                        <audio
+                          key={settings.omniVoiceFile}
+                          ref={voicePreviewRef}
+                          src={voicePreviewUrl(settings.omniVoiceFile)}
+                          preload="none"
+                        />
+                        {voicePreviewError && (
+                          <p className="form-error" role="alert">
+                            {voicePreviewError}
+                          </p>
+                        )}
+                      </div>
+                    )}
                     <div className="inline-row">
                       <label className="btn-secondary btn-sm">
                         Upload .wav sample
@@ -833,24 +903,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             setErrMsg('');
                             try {
                               const up = await uploadVoiceFile(file);
-                              const refreshed = await listVoices();
-                              setVoices(refreshed.voices);
+                              applyVoiceList(await listVoices());
                               await patch({ omniVoiceFile: up.filename });
+                              setVoicePreviewError('');
                             } catch (err) {
                               setErrMsg(err instanceof Error ? err.message : 'Upload failed.');
                             }
                           }}
                         />
                       </label>
-                      {settings.omniVoiceFile && (
+                      {settings.omniVoiceFile && !voicePresets.some((p) => p.file === settings.omniVoiceFile) && (
                         <button
                           type="button"
                           className="btn-ghost btn-sm"
                           onClick={async () => {
                             await deleteVoiceFile(settings.omniVoiceFile);
-                            const refreshed = await listVoices();
-                            setVoices(refreshed.voices);
+                            applyVoiceList(await listVoices());
                             await patch({ omniVoiceFile: '' });
+                            setVoicePreviewError('');
                           }}
                         >
                           Remove
